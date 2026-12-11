@@ -75,6 +75,7 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
         const sampleTimes = Array.isArray(rawSamples) ? [...rawSamples].sort((a, b) => a.localeCompare(b)) : rawSamples;
         const cResolved = resolveLayerTime({
           ...cLayer,
+          policy: cLayer.policy || stationLayer?.policy || (activeGroup?.isOverlay ? "hold" : undefined),
           sampleTimes,
         }, cursorTime);
         cLayer.resolved = cResolved;
@@ -176,8 +177,9 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
           cfg.tolerance = cLayer.tolerance;
           cfg.offset = cLayer.offset;
           cfg.sampleTimes = cLayer.sampleTimes;
-          cfg.obsTime = win?.obsTime;
-          cfg.file = win?.obsTime;
+          const stnLayerForFallback = getLayerById(stationLayerId, win);
+          cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
+          cfg.file = stnLayerForFallback?.file || win?.obsTime;
           if (existingDerived?.colormap) cfg.colormap = existingDerived.colormap;
           else if (snap?.colormap) cfg.colormap = snap.colormap;
           if (cfg.lineColor == null && existingDerived?.color) cfg.lineColor = existingDerived.color;
@@ -293,6 +295,7 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
         const sampleTimes = Array.isArray(rawSamples) ? [...rawSamples].sort((a, b) => a.localeCompare(b)) : rawSamples;
         const cResolved = resolveLayerTime({
           ...cLayer,
+          policy: cLayer.policy || stationLayer?.policy || (activeGroup?.isOverlay ? "hold" : undefined),
           sampleTimes,
         }, cursorTime);
         cLayer.resolved = cResolved;
@@ -396,8 +399,9 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
           // (baked into renderOptions at creation); keep this level's values.
           cfg.layerId = targetId;
           cfg.visible = isVisible;
-          cfg.obsTime = win?.obsTime;
-          cfg.file = win?.obsTime;
+          const stnLayerForFallback = getLayerById(stationLayerId, win);
+          cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
+          cfg.file = stnLayerForFallback?.file || win?.obsTime;
           if (existingDerived?.colormap) cfg.colormap = existingDerived.colormap;
           else if (snap?.colormap) cfg.colormap = snap.colormap;
           if (cfg.lineColor == null && existingDerived?.color) cfg.lineColor = existingDerived.color;
@@ -534,6 +538,9 @@ export async function loadUpperAirComposite(map, level = 500, obsTime = "2026082
     model: "UPPER_AIR",
     element: "PLOT",
     level: curLevel,
+    path,
+    file: effectiveObsTime,
+    obsTime: effectiveObsTime,
     policy: groupStationLayer?.policy,
     tolerance: groupStationLayer?.tolerance,
     offset: groupStationLayer?.offset,
@@ -566,24 +573,45 @@ export async function loadObservationProduct(map, model, element, level, file, w
     }
   }
   const path = customPath || (model === "SURFACE" ? `SURFACE/${element}` : (model === "UPPER_AIR" ? `UPPER_AIR/${element}/${level || 500}` : `${model}/${element}`));
+  const effectiveReqLevel = model === "SURFACE"
+    ? null
+    : (level !== undefined && level !== null ? level : (win?.activeGroup?.isOverlay ? null : win?.level));
   try {
-    const stations = await fetchStationObservations(path, targetFile, level || win?.level);
+    const stations = await fetchStationObservations(path, targetFile, effectiveReqLevel);
     if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
       return; // Discard stale in-flight response from fast navigation
     }
-    // Replacement data is in hand: only now retire the previous time-step's
-    // wind/raster/barb visuals. Tearing them down before the guarded fetch
-    // (as the step callers used to do) blanks the map while the store still
-    // reports visible whenever the load discards or fails.
-    try { stopWindAnimation(map); } catch {}
-    try { removeGridWindBarbs(map); } catch {}
-    try { removeRasterLayer(map); } catch {}
-    appState.set("stationData", stations);
     const activeGroup = win?.activeGroup;
     const groupStationLayer = customStationLayerId
       ? activeGroup?.layers?.find((l) => l.id === customStationLayerId)
       : activeGroup?.layers?.find((l) => l.type === "station");
     const isTLogP = element === "TLOGP" || (path && path.includes("TLOGP"));
+    const layerId = customStationLayerId || groupStationLayer?.id || (isTLogP ? "upperair-tlogp-stations" : (model === "UPPER_AIR" ? "station-upper" : `station-${model.toLowerCase()}`));
+
+    // Replacement data is in hand: only now retire the previous time-step's
+    // wind/raster/barb visuals. Tearing them down before the guarded fetch
+    // (as the step callers used to do) blanks the map while the store still
+    // reports visible whenever the load discards or fails.
+    // In overlay mode, only retire rasters derived from THIS station layer and
+    // preserve unrelated overlaid rasters (e.g., satellite cloud imagery) and winds.
+    if (activeGroup?.isOverlay) {
+      const winLayers = getLayersForWindow(win);
+      for (const l of winLayers) {
+        if (l && l.derivedFrom === layerId && l.config?.showRaster) {
+          try { removeRasterLayer(map, l.id); } catch {}
+        }
+      }
+      const hasOtherWind = winLayers.some((l) => l && l.id !== layerId && (l.type === "wind" || l.config?.showWind || l.config?.showStreamlines));
+      if (!hasOtherWind) {
+        try { stopWindAnimation(map); } catch {}
+        try { removeGridWindBarbs(map); } catch {}
+      }
+    } else {
+      try { stopWindAnimation(map); } catch {}
+      try { removeGridWindBarbs(map); } catch {}
+      try { removeRasterLayer(map); } catch {}
+    }
+    appState.set("stationData", stations);
     if (isTLogP) {
       const winLayers = getLayersForWindow(win);
       const staleContours = winLayers.filter(
@@ -594,7 +622,6 @@ export async function loadObservationProduct(map, model, element, level, file, w
         removeLayer(sc.id, win);
       }
     }
-    const layerId = customStationLayerId || groupStationLayer?.id || (isTLogP ? "upperair-tlogp-stations" : (model === "UPPER_AIR" ? "station-upper" : `station-${model.toLowerCase()}`));
     const existingStn = getLayerById(layerId, win);
     const snapStn = win?.layerSnapshots?.find((s) => s.id === layerId || (!s.id && s.type === "station" && s.model === model));
     const isVisible = existingStn
@@ -645,6 +672,9 @@ export async function loadObservationProduct(map, model, element, level, file, w
       model,
       element,
       level,
+      path,
+      file: targetFile,
+      obsTime: targetFile,
       policy: groupStationLayer?.policy,
       tolerance: groupStationLayer?.tolerance,
       offset: groupStationLayer?.offset,
@@ -669,6 +699,13 @@ export async function loadObservationProduct(map, model, element, level, file, w
       schedulePrefetch(win, 150, prefetchOpts);
     }
   } catch (err) {
+    const existingOnErr = customStationLayerId
+      ? getLayerById(customStationLayerId, win)
+      : getLayersForWindow(win).find((l) => l && l.type === "station" && l.model === model);
+    if (win?.activeGroup?.isOverlay && existingOnErr?.stationsGeoJSON?.features?.length > 0) {
+      console.warn(`[Main] Keeping existing station data for overlaid layer ${existingOnErr.id} (${existingOnErr.file}); fetch failed for ${path}/${targetFile}:`, err?.message || err);
+      return;
+    }
     console.error("[Main] Observation load error:", err);
     showErrorToast(`Observation load failed: ${err.message || err}`);
   }

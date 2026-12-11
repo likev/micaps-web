@@ -40,6 +40,7 @@ export function createInitialAppState() {
     historyDate: "", // "YYYY-MM-DD", e.g. "2026-09-10"
 
     lightingCompensation: false,
+    overlayMode: false,
   };
 }
 

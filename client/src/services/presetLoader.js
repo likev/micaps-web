@@ -1,5 +1,5 @@
 // presetLoader.js - Preset group loading, weather layer teardown, and config reload
-import { getLayersForWindow, clearWindowWeatherLayers, syncLayerControlForWindow } from "../ui/layerControl.js";
+import { getLayersForWindow, getLayerById, clearWindowWeatherLayers, syncLayerControlForWindow } from "../ui/layerControl.js";
 import { removeAllContourLayers } from "../layers/contourLayer.js";
 import { stopWindAnimation, removeGridWindBarbs } from "../layers/windLayer.js";
 import { removeStationLayer } from "../layers/stationLayer.js";
@@ -27,7 +27,7 @@ import { clearDataCache } from "../api/apiClient.js";
 import { analyzeAndRenderSoundingElementContour } from "../layers/soundingAnalysis.js";
 import { triggerRasterOverlay } from "../ui/layerActions.js";
 import { updateLegend } from "../ui/legend.js";
-import { filterObsFilesByStep, getObsTreeLimit } from "../ui/timeline/timelineMath.js";
+import { filterObsFilesByStep, getObsTreeLimit, estimateCadenceMinutes } from "../ui/timeline/timelineMath.js";
 import { getGlobalLocale, localizeEntityName } from "../lib/stores/i18nCore.js";
 
 export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility = false } = {}) {
@@ -86,7 +86,36 @@ export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility 
 }
 
 
-export async function loadPresetGroup(map, group, period = null, level = null, win = null, isTimeStep = false, expectedSeq = null) {
+function isLayerLevelCompatible(layer, level, group) {
+  if (level === null || level === undefined) return false;
+  if (!layer || layer.model === "SURFACE" || layer.level === 0 || layer._hasLevel === false) return false;
+  const isSatChan = Boolean(
+    (layer.model === "SATELLITE" || (layer.path && layer.path.includes("FY4"))) &&
+    !/AMV/i.test(String(layer.element || layer.path || layer.id || ""))
+  );
+  const numLvl = Number(level);
+  const groupHasChannelLevels = Array.isArray(group?.levels) && group.levels.length > 0 && group.levels.every((x) => Number(x) >= 1 && Number(x) <= 36);
+  if (isSatChan) {
+    return groupHasChannelLevels || (Number.isFinite(numLvl) && numLvl >= 1 && numLvl <= 36);
+  }
+  if (groupHasChannelLevels || (Number.isFinite(numLvl) && numLvl >= 1 && numLvl <= 36)) {
+    return false;
+  }
+  return true;
+}
+
+function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = false, isOverlayAdd = false, levelChanged = false } = {}) {
+  if (!win?._obsTimeline || freshObsLoad) return true;
+  if (isOverlayAdd) {
+    if (win._obsTimelinePath === obsPath) return true;
+    const existingCadence = estimateCadenceMinutes(win._obsTimeline.files, win._obsTimelinePath);
+    const incomingCadence = estimateCadenceMinutes(candidateFiles, obsPath);
+    return incomingCadence < existingCadence;
+  }
+  return Boolean(levelChanged || win._obsTimelinePath === obsPath);
+}
+
+export async function loadPresetGroup(map, group, period = null, level = null, win = null, isTimeStep = false, expectedSeq = null, options = {}) {
   if (!group) {
     console.warn("[PresetGroup] Abort: no group");
     return;
@@ -95,6 +124,8 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     console.warn(`[PresetGroup] Abort "${group.id || group.name}": no map instance`);
     return;
   }
+  const isOverlayAdd = Boolean(options?.overlay);
+  const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
     try {
       const pristine = PRESET_GROUPS?.find((g) => g.id === group.id);
@@ -107,7 +138,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     console.warn(`[PresetGroup] Abort "${group.id || group.name}": group.layers is not an array`);
     return;
   }
-  if (!isTimeStep && group?.id) {
+  if (!isTimeStep && !isOverlayGroup && group?.id) {
     // Self-heal: if a base preset layer was ✕-removed from this window copy,
     // restore it from the pristine global definition so fresh Load Data always
     // iterates the full preset (eye-hide is handled via resetVisibility below).
@@ -129,10 +160,14 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   if (map && win) {
     map._micapsWindow = win;
   }
-  if (!isTimeStep) {
+  if (!isTimeStep && !isOverlayAdd) {
     // resetVisibility=true: fresh reload → previously-hidden layers come back visible
     clearAllWeatherLayersFromMap(map, win, { resetVisibility: true });
   }
+
+  const layersToLoad = (isOverlayAdd && Array.isArray(options?.overlayLayers) && options.overlayLayers.length > 0)
+    ? options.overlayLayers
+    : group.layers;
 
   const curPeriod = period !== null ? period : (win?.period ?? 24);
   const curLevel = group.hasLevel === false ? null : (level !== null ? level : (group.defaultLevel || win?.level || 500));
@@ -142,7 +177,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   // the first per-layer sync sets _obsTimeline, so every station layer in this
   // Load uses bypassCache + latest instead of the second layer downgrading via
   // stale cache. Level steps keep _obsTimeline and preserve the selected chip.
-  const freshObsLoad = !isTimeStep && Boolean(group.isObservation) && (!win?._obsTimeline || !win?.obsTime);
+  const freshObsLoad = !isTimeStep && !isOverlayAdd && Boolean(group.isObservation) && (!win?._obsTimeline || !win?.obsTime);
   if (freshObsLoad) {
     clearDataCache();
   }
@@ -150,8 +185,9 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   // Rewrite derived/station ids to the requested level so Load Data at a
   // non-default level (e.g. 850 preset opened at 700) does not load stale
   // 500/850 ids/paths. Mirrors levelController rewriting for level steps.
-  if (level !== null && group.hasLevel !== false && Array.isArray(group.layers)) {
-    for (const l of group.layers) {
+  if (level !== null && group.hasLevel !== false && Array.isArray(layersToLoad)) {
+    for (const l of layersToLoad) {
+      if (isOverlayGroup && !isLayerLevelCompatible(l, level, group)) continue;
       if (l?.model === "UPPER_AIR") {
         l.level = level;
         if (l.type === "station") {
@@ -230,31 +266,33 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
 
   const winTitle = `W${(win?.winIdx ?? 0) + 1}: ${group.name}`;
   if (!isTimeStep && !group.isObservation && win) {
-    const pLayer = group.layers.find((l) => l.type === "contour" || l.type === "wind" || l.type === "timeheight" || l.type === "lineheight" || l.type === "hovmoller");
-    // Fresh Loads bypass the 5-min cycle cache so a new model run appears
-    // immediately; without this the loader could overwrite handleLoadData's
-    // fresh latest with a stale cached cycles[0].
-    const cycles = await resolveForecastCycles(pLayer?.model || win.model || "ECMWF_HR", pLayer?.element || win.element || "TMP", curLevel, true);
-    if (!win.forecastCycle || (cycles.length > 0 && !cycles.includes(win.forecastCycle))) {
-      win.forecastCycle = cycles[0];
-    }
-    const effectiveCycles = (cycles && win.forecastCycle && !cycles.includes(win.forecastCycle))
-      ? [win.forecastCycle, ...cycles]
-      : cycles;
-    updateWindowTitle(win);
-    const isTimeHeight = group.id === "composite-ec-timeheight" || group.layers.some((l) => l.type === "timeheight");
-    const isHovmoller = group.id === "composite-ec-hovmoller" || group.layers.some((l) => l.type === "hovmoller");
-    const defaultStep = (isTimeHeight || isHovmoller) ? 12 : 6;
-    const nwpPayload = { period: curPeriod, winTitle, initCycle: win.forecastCycle, cycles: effectiveCycles, stepLength: win.stepLength || defaultStep };
-    win._nwpTimeline = nwpPayload;
-    if (getActiveWindow() === win) {
-      if (isTimeHeight || isHovmoller) {
-        setTimeSliderVisible(false);
-      } else {
-        setTimelineMode("nwp", nwpPayload);
+    if (!isOverlayAdd) {
+      const pLayer = group.layers.find((l) => l.type === "contour" || l.type === "wind" || l.type === "timeheight" || l.type === "lineheight" || l.type === "hovmoller");
+      // Fresh Loads bypass the 5-min cycle cache so a new model run appears
+      // immediately; without this the loader could overwrite handleLoadData's
+      // fresh latest with a stale cached cycles[0].
+      const cycles = await resolveForecastCycles(pLayer?.model || win.model || "ECMWF_HR", pLayer?.element || win.element || "TMP", curLevel, true);
+      if (!win.forecastCycle || (cycles.length > 0 && !cycles.includes(win.forecastCycle))) {
+        win.forecastCycle = cycles[0];
       }
-    } else {
-      win._pendingNwp = nwpPayload;
+      const effectiveCycles = (cycles && win.forecastCycle && !cycles.includes(win.forecastCycle))
+        ? [win.forecastCycle, ...cycles]
+        : cycles;
+      updateWindowTitle(win);
+      const isTimeHeight = group.id === "composite-ec-timeheight" || group.layers.some((l) => l.type === "timeheight");
+      const isHovmoller = group.id === "composite-ec-hovmoller" || group.layers.some((l) => l.type === "hovmoller");
+      const defaultStep = (isTimeHeight || isHovmoller) ? 12 : 6;
+      const nwpPayload = { period: curPeriod, winTitle, initCycle: win.forecastCycle, cycles: effectiveCycles, stepLength: win.stepLength || defaultStep };
+      win._nwpTimeline = nwpPayload;
+      if (getActiveWindow() === win) {
+        if (isTimeHeight || isHovmoller) {
+          setTimeSliderVisible(false);
+        } else {
+          setTimelineMode("nwp", nwpPayload);
+        }
+      } else {
+        win._pendingNwp = nwpPayload;
+      }
     }
   }
 
@@ -277,11 +315,19 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     getReferenceNowMs();
 
   const results = await Promise.allSettled(
-    group.layers.map(async (layer) => {
+    layersToLoad.map(async (layer) => {
       let targetLevel = null;
       const isTLogPLayer = layer.element === "TLOGP" || (layer.path && layer.path.includes("TLOGP")) || layer.type === "tlogp";
       if (isTLogPLayer) {
         targetLevel = null;
+      } else if (isOverlayGroup) {
+        if (layer.model === "SURFACE" || layer.level === 0 || layer._hasLevel === false) {
+          targetLevel = null;
+        } else if (level !== null && isLayerLevelCompatible(layer, level, group)) {
+          targetLevel = level;
+        } else {
+          targetLevel = layer.level ?? null;
+        }
       } else if (group.hasLevel === false) {
         targetLevel = (layer.model === "SURFACE" || layer.level === 0) ? null : (layer.level || null);
       } else if (level !== null) {
@@ -290,7 +336,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         targetLevel = layer.level || (group.hasLevel ? group.defaultLevel : null);
       }
 
-      if (targetLevel && (layer.model === "SATELLITE" || group.id?.toLowerCase().includes("fy4") || layer.path?.includes("FY4"))) {
+      if (targetLevel && (layer.model === "SATELLITE" || (!isOverlayGroup && group.id?.toLowerCase().includes("fy4")) || layer.path?.includes("FY4"))) {
         if (win && typeof win.obsTime === "string" && /^C\d{3}_/i.test(win.obsTime)) {
           win.obsTime = `C${String(targetLevel).padStart(3, "0")}_${win.obsTime.replace(/^C\d{3}_/i, "")}`;
         }
@@ -301,9 +347,9 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
 
       if (layer.type === "contour" || layer.type === "wind") {
         const isUpperAirContour = (layer.model === "UPPER_AIR" || (layer.path && layer.path.includes("/api/derived/UPPER_AIR")));
-        const stnLayer = group.layers.find((l) => l.type === "station" && (l.model === "UPPER_AIR" || (l.path && l.path.includes("UPPER_AIR"))));
+        const stnLayer = layersToLoad.find((l) => l.type === "station" && (l.model === "UPPER_AIR" || (l.path && l.path.includes("UPPER_AIR"))));
         const isSurfaceContour = (layer.model === "SURFACE" || (layer.path && layer.path.includes("/api/derived/SURFACE")));
-        const surfaceStnLayer = group.layers.find((l) => l.type === "station" && (l.model === "SURFACE" || (l.path && l.path.includes("SURFACE"))));
+        const surfaceStnLayer = layersToLoad.find((l) => l.type === "station" && (l.model === "SURFACE" || (l.path && l.path.includes("SURFACE"))));
 
         if (layer.derivedFrom && (layer.model === "SURFACE" || layer.model === "UPPER_AIR")) {
           // Skip loadWeatherField for station-derived contours;
@@ -345,28 +391,44 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             }
           }
 
+          if (availableFiles.length > 0) {
+            layer.sampleTimes = availableFiles;
+            layer.obsFiles = availableFiles;
+          }
+
           let file = win?.obsTime;
           if (typeof file === "string" && file.length === 14 && !file.includes(".")) {
             file = `${file}.000`;
             if (win) win.obsTime = file;
           }
-          if (!file || freshObsLoad || !win?._obsTimeline) {
-            file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, { forceLatest: freshObsLoad });
+          const adoptUaTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd });
+          if (adoptUaTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
+            file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
+              forceLatest: freshObsLoad,
+              matchByTimestamp: isOverlayAdd,
+            });
             if (win) {
               win.obsTime = file;
+              const syncedTs = parseTimestamp(file);
+              if (syncedTs) win.wallClockCursor = syncedTs;
               if (getActiveWindow() === win) appState.set("obsTime", file);
               updateWindowTitle(win);
             }
           }
 
-          let targetFile = file || win?.obsTime;
+          const targetId = layer.id || `contour-sounding-${(layer.element || "").toLowerCase()}-${targetLevel || 500}`;
+          const existingDerived = getLayerById(targetId, win);
+          let targetFile = (isOverlayGroup && availableFiles.length === 0 && existingDerived?.file)
+            ? existingDerived.file
+            : (file || win?.obsTime);
           const isLive = group.mode === "live" || win?.timelineMode === "live";
           const effectiveCursorTime = win?.wallClockCursor ||
             (win?.obsTime ? parseTimestamp(win.obsTime) : null) ||
             cursorTime;
+          const effectivePolicy = layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined);
 
           if (availableFiles.length > 0) {
-            const match = resolveLayerTime({ ...layer, sampleTimes: availableFiles }, effectiveCursorTime, { forceLatestAt: isLive });
+            const match = resolveLayerTime({ ...layer, policy: effectivePolicy, sampleTimes: availableFiles }, effectiveCursorTime, { forceLatestAt: isLive });
             if (match?.sampleFile) targetFile = match.sampleFile;
             else targetFile = availableFiles[availableFiles.length - 1];
             layer.resolved = match;
@@ -379,8 +441,12 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             win.obsTime = targetFile;
           }
 
+          if (isTimeStep && isOverlayGroup && existingDerived && existingDerived.file === targetFile && existingDerived.gridData) {
+            existingDerived.resolved = layer.resolved;
+            return;
+          }
+
           const render = layer.render || {};
-          const targetId = layer.id || `contour-sounding-${(layer.element || "").toLowerCase()}-${targetLevel || 500}`;
           const stations = await fetchStationObservations(obsPath, targetFile);
 
           const cfg = {
@@ -433,28 +499,44 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             }
           }
 
+          if (availableFiles.length > 0) {
+            layer.sampleTimes = availableFiles;
+            layer.obsFiles = availableFiles;
+          }
+
           let file = win?.obsTime;
           if (typeof file === "string" && file.length === 14 && !file.includes(".")) {
             file = `${file}.000`;
             if (win) win.obsTime = file;
           }
-          if (!file || freshObsLoad || !win?._obsTimeline) {
-            file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, { forceLatest: freshObsLoad });
+          const adoptSfcTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd });
+          if (adoptSfcTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
+            file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
+              forceLatest: freshObsLoad,
+              matchByTimestamp: isOverlayAdd,
+            });
             if (win) {
               win.obsTime = file;
+              const syncedTs = parseTimestamp(file);
+              if (syncedTs) win.wallClockCursor = syncedTs;
               if (getActiveWindow() === win) appState.set("obsTime", file);
               updateWindowTitle(win);
             }
           }
 
-          let targetFile = file || win?.obsTime;
+          const targetId = layer.id || `contour-surface-${(layer.element || "").toLowerCase()}`;
+          const existingDerived = getLayerById(targetId, win);
+          let targetFile = (isOverlayGroup && availableFiles.length === 0 && existingDerived?.file)
+            ? existingDerived.file
+            : (file || win?.obsTime);
           const isLive = group.mode === "live" || win?.timelineMode === "live";
           const effectiveCursorTime = win?.wallClockCursor ||
             (win?.obsTime ? parseTimestamp(win.obsTime) : null) ||
             cursorTime;
+          const effectivePolicy = layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined);
 
           if (availableFiles.length > 0) {
-            const match = resolveLayerTime({ ...layer, sampleTimes: availableFiles }, effectiveCursorTime, { forceLatestAt: isLive });
+            const match = resolveLayerTime({ ...layer, policy: effectivePolicy, sampleTimes: availableFiles }, effectiveCursorTime, { forceLatestAt: isLive });
             if (match?.sampleFile) targetFile = match.sampleFile;
             else targetFile = availableFiles[availableFiles.length - 1];
             layer.resolved = match;
@@ -467,8 +549,12 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             win.obsTime = targetFile;
           }
 
+          if (isTimeStep && isOverlayGroup && existingDerived && existingDerived.file === targetFile && existingDerived.gridData) {
+            existingDerived.resolved = layer.resolved;
+            return;
+          }
+
           const render = layer.render || {};
-          const targetId = layer.id || `contour-surface-${(layer.element || "").toLowerCase()}`;
           const stations = await fetchStationObservations(obsPath, targetFile);
 
           const cfg = {
@@ -506,13 +592,14 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         layer.resolved = layerResolved;
         const render = layer.render || {};
         const layerPeriod = (layer.period !== undefined && layer.period !== null) ? layer.period : curPeriod;
-        const isObs = Boolean(
-          group.isObservation ||
-          layer.isObservation ||
-          layer.model === "SWAN_PRODUCT" ||
-          layer.model === "SATELLITE" ||
-          (layer.path && (layer.path.includes("SWAN") || layer.path.includes("SATELLITE") || layer.path.includes("FY4") || layer.path.includes("FY2")))
-        );
+        const isObs = layer.isObservation !== undefined
+          ? Boolean(layer.isObservation)
+          : Boolean(
+              group.isObservation ||
+              layer.model === "SWAN_PRODUCT" ||
+              layer.model === "SATELLITE" ||
+              (layer.path && (layer.path.includes("SWAN") || layer.path.includes("SATELLITE") || layer.path.includes("FY4") || layer.path.includes("FY2")))
+            );
         await loadWeatherField(map, layer.model, layer.element, targetLevel, layerPeriod, {
           ...render,
           id: layer.id,
@@ -522,15 +609,24 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           keepWind: true,
           isWind: layer.type === "wind",
           isObservation: isObs,
+          isOverlay: isOverlayGroup,
+          isOverlayAdd,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
           colormap: resolveColormap(group, render, targetLevel),
-          policy: layer.policy || layer.config?.policy || render.policy,
+          policy: layer.policy || layer.config?.policy || render.policy || (isOverlayGroup && isObs ? "hold" : undefined),
           tolerance: layer.tolerance || layer.config?.tolerance || render.tolerance,
           offset: layer.offset || layer.config?.offset || render.offset,
           sampleTimes: layer.sampleTimes,
           resolved: layerResolved,
         }, win, isTimeStep, expectedSeq);
+        const liveFieldLayer = getLayerById(layer.id, win);
+        if (liveFieldLayer?.sampleTimes?.length && (!layer.sampleTimes || layer.sampleTimes.length === 0)) {
+          layer.sampleTimes = liveFieldLayer.sampleTimes;
+        }
+        if (liveFieldLayer?.file) {
+          layer.file = liveFieldLayer.file;
+        }
       } else if (layer.type === "station") {
         const isTLogP = layer.element === "TLOGP" || (layer.path && layer.path.includes("TLOGP"));
         const obsPath = isTLogP
@@ -566,34 +662,46 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           layer.obsFiles = availableFiles;
         }
 
-        // 2. Sync observation timeline if this is primary or path changed
-        const levelChanged = !isTimeStep && Boolean(group.isObservation) && level !== null && (!win?._obsTimeline || win?._obsTimelinePath !== obsPath);
-        const isPrimaryObs = !win?._obsTimeline || freshObsLoad || levelChanged || win?._obsTimelinePath === obsPath;
+        // 2. Sync observation timeline if this is primary, path changed, or finer-cadence overlay
+        const levelChanged = !isTimeStep && !isOverlayAdd && Boolean(group.isObservation) && level !== null && (!win?._obsTimeline || win?._obsTimelinePath !== obsPath);
+        const isPrimaryObs = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, levelChanged });
         let file = win?.obsTime;
         if (typeof file === "string" && file.length === 14 && !file.includes(".")) {
           file = `${file}.000`;
           if (win) win.obsTime = file;
         }
-        if (isPrimaryObs && (!file || freshObsLoad || !win?._obsTimeline || levelChanged)) {
-          file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, { forceLatest: freshObsLoad });
+        if (isPrimaryObs && (!file || freshObsLoad || !win?._obsTimeline || levelChanged || isOverlayAdd)) {
+          file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
+            forceLatest: freshObsLoad,
+            matchByTimestamp: isOverlayAdd,
+          });
           if (win) {
             win.obsTime = file;
+            const syncedTs = parseTimestamp(file);
+            if (syncedTs) win.wallClockCursor = syncedTs;
             if (getActiveWindow() === win) appState.set("obsTime", file);
             updateWindowTitle(win);
           }
         }
 
+        const stationLayerId = (!isTLogP && layer.model === "UPPER_AIR" && targetLevel) ? `upperair-obs-${targetLevel}` : layer.id;
+        const existingStnLayer = getLayerById(stationLayerId, win);
+
         // 3. Resolve targetFile using policy against available real files
         const isLive = group.mode === "live" || win?.timelineMode === "live";
-        let targetFile = file || win?.obsTime;
+        let targetFile = (isOverlayGroup && availableFiles.length === 0 && existingStnLayer?.file)
+          ? existingStnLayer.file
+          : (file || win?.obsTime);
         let layerResolved = null;
         const effectiveCursorTime = win?.wallClockCursor ||
           (win?.obsTime ? parseTimestamp(win.obsTime) : null) ||
           cursorTime;
+        const effectivePolicy = layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined);
 
         if (availableFiles.length > 0) {
           layerResolved = resolveLayerTime({
             ...layer,
+            policy: effectivePolicy,
             sampleTimes: availableFiles,
           }, effectiveCursorTime, { forceLatestAt: isLive });
           if (layerResolved?.sampleFile) {
@@ -604,6 +712,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         } else {
           layerResolved = resolveLayerTime({
             ...layer,
+            policy: effectivePolicy,
             file: targetFile,
           }, effectiveCursorTime, { forceLatestAt: isLive });
         }
@@ -621,7 +730,32 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           if (win) win.obsTime = targetFile;
         }
 
-        const stationLayerId = (!isTLogP && layer.model === "UPPER_AIR" && targetLevel) ? `upperair-obs-${targetLevel}` : layer.id;
+        // In overlay mode, if stepping time resolves to the exact same file already
+        // rendered for this station layer (e.g. Surface holding 08:00 while Cloud steps
+        // to 08:15), keep the rendered 08:00 data cleanly with no re-fetch or error.
+        if (
+          isTimeStep &&
+          isOverlayGroup &&
+          existingStnLayer &&
+          existingStnLayer.file === targetFile &&
+          existingStnLayer.stationsGeoJSON?.features?.length > 0
+        ) {
+          existingStnLayer.resolved = layerResolved;
+          existingStnLayer.status = layerResolved?.status;
+          existingStnLayer.isSoftStale = layerResolved?.status === "soft-stale";
+          existingStnLayer.isHardStale = Boolean(layerResolved?.isHardStale);
+          const winLayers = getLayersForWindow(win);
+          for (const derived of winLayers) {
+            if (derived && derived.derivedFrom === stationLayerId) {
+              derived.resolved = layerResolved;
+              derived.status = layerResolved?.status;
+              derived.isSoftStale = layerResolved?.status === "soft-stale";
+              derived.isHardStale = Boolean(layerResolved?.isHardStale);
+            }
+          }
+          return;
+        }
+
         console.log(`[PresetGroup] Station load ${obsPath}/${targetFile} (layer ${stationLayerId})`);
         await loadObservationProduct(map, layer.model, layer.element, targetLevel, targetFile, win, obsPath, expectedSeq, stationLayerId);
       } else if (layer.type === "tlogp") {
@@ -700,36 +834,145 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           await loadHovmollerLayer(map, layer, win);
         }
       } else if (layer.type === "event") {
-        if (layer.path && (!win?._obsTimeline || freshObsLoad)) {
-          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, { forceLatest: freshObsLoad });
+        let availableFiles = Array.isArray(layer.sampleTimes) && layer.sampleTimes.length > 0 ? [...layer.sampleTimes] : [];
+        if (layer.path && (availableFiles.length === 0 || freshObsLoad)) {
+          try {
+            const entries = await fetchTree(layer.path, getObsTreeLimit(layer.path));
+            if (Array.isArray(entries) && entries.length > 0) {
+              availableFiles = entries.map((e) => e.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+              layer.sampleTimes = availableFiles;
+            }
+          } catch {}
+        }
+        const adoptEventTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        if (adoptEventTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
+          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
+            forceLatest: freshObsLoad,
+            matchByTimestamp: isOverlayAdd,
+          });
           if (win && file) {
             win.obsTime = file;
+            const syncedTs = parseTimestamp(file);
+            if (syncedTs) win.wallClockCursor = syncedTs;
             layer.file = file;
-            if (win._obsTimeline?.files) layer.sampleTimes = win._obsTimeline.files;
+            if (win._obsTimeline?.files) {
+              availableFiles = win._obsTimeline.files;
+              layer.sampleTimes = availableFiles;
+            }
           }
+        }
+        const existingEvt = getLayerById(layer.id || "event-layer", win);
+        if (availableFiles.length > 0) {
+          const effectiveCursorTime = win?.wallClockCursor || (win?.obsTime ? parseTimestamp(win.obsTime) : null) || cursorTime;
+          const match = resolveLayerTime({
+            ...layer,
+            policy: layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined),
+            sampleTimes: availableFiles,
+          }, effectiveCursorTime);
+          layer.resolved = match;
+          layer.file = match?.sampleFile || availableFiles[availableFiles.length - 1];
+        } else if (isOverlayGroup && existingEvt?.file) {
+          layer.file = existingEvt.file;
+        } else if (win?.obsTime) {
+          layer.file = win.obsTime;
+        }
+        if (isTimeStep && isOverlayGroup && existingEvt && existingEvt.file === layer.file) {
+          existingEvt.resolved = layer.resolved;
+          return;
         }
         await loadEventLayer(map, layer, win);
       } else if (layer.type === "profiler") {
-        if (layer.path && (!win?._obsTimeline || freshObsLoad)) {
-          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, { forceLatest: freshObsLoad });
+        let availableFiles = Array.isArray(layer.sampleTimes) && layer.sampleTimes.length > 0 ? [...layer.sampleTimes] : [];
+        if (layer.path && (availableFiles.length === 0 || freshObsLoad)) {
+          try {
+            const entries = await fetchTree(layer.path, getObsTreeLimit(layer.path));
+            if (Array.isArray(entries) && entries.length > 0) {
+              availableFiles = entries.map((e) => e.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+              layer.sampleTimes = availableFiles;
+            }
+          } catch {}
+        }
+        const adoptProfTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        if (adoptProfTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
+          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
+            forceLatest: freshObsLoad,
+            matchByTimestamp: isOverlayAdd,
+          });
           if (win && file) {
             win.obsTime = file;
+            const syncedTs = parseTimestamp(file);
+            if (syncedTs) win.wallClockCursor = syncedTs;
             layer.file = file;
-            if (win._obsTimeline?.files) layer.sampleTimes = win._obsTimeline.files;
+            if (win._obsTimeline?.files) {
+              availableFiles = win._obsTimeline.files;
+              layer.sampleTimes = availableFiles;
+            }
           }
+        }
+        const existingProf = getLayerById(layer.id || "profiler-layer", win);
+        if (availableFiles.length > 0) {
+          const effectiveCursorTime = win?.wallClockCursor || (win?.obsTime ? parseTimestamp(win.obsTime) : null) || cursorTime;
+          const match = resolveLayerTime({
+            ...layer,
+            policy: layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined),
+            sampleTimes: availableFiles,
+          }, effectiveCursorTime);
+          layer.resolved = match;
+          layer.file = match?.sampleFile || availableFiles[availableFiles.length - 1];
+        } else if (isOverlayGroup && existingProf?.file) {
+          layer.file = existingProf.file;
+        }
+        if (isTimeStep && isOverlayGroup && existingProf && existingProf.file === layer.file) {
+          existingProf.resolved = layer.resolved;
+          return;
         }
         await loadProfilerLayer(map, layer, win);
       } else if (layer.type === "image") {
-        if (layer.path && (!win?._obsTimeline || freshObsLoad)) {
-          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, { forceLatest: freshObsLoad });
+        let availableFiles = Array.isArray(layer.sampleTimes) && layer.sampleTimes.length > 0 ? [...layer.sampleTimes] : [];
+        if (layer.path && (availableFiles.length === 0 || freshObsLoad)) {
+          try {
+            const entries = await fetchTree(layer.path, getObsTreeLimit(layer.path));
+            if (Array.isArray(entries) && entries.length > 0) {
+              availableFiles = entries.map((e) => e.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+              layer.sampleTimes = availableFiles;
+            }
+          } catch {}
+        }
+        const adoptImgTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        if (adoptImgTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
+          const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
+            forceLatest: freshObsLoad,
+            matchByTimestamp: isOverlayAdd,
+          });
           if (win && file) {
             win.obsTime = file;
+            const syncedTs = parseTimestamp(file);
+            if (syncedTs) win.wallClockCursor = syncedTs;
             layer.file = file;
-            if (win._obsTimeline?.files) layer.sampleTimes = win._obsTimeline.files;
+            if (win._obsTimeline?.files) {
+              availableFiles = win._obsTimeline.files;
+              layer.sampleTimes = availableFiles;
+            }
           }
         }
-        if (win?.obsTime) {
+        const existingImg = getLayerById(layer.id || "image-dust", win);
+        if (availableFiles.length > 0) {
+          const effectiveCursorTime = win?.wallClockCursor || (win?.obsTime ? parseTimestamp(win.obsTime) : null) || cursorTime;
+          const match = resolveLayerTime({
+            ...layer,
+            policy: layer.policy || layer.config?.policy || (isOverlayGroup ? "hold" : undefined),
+            sampleTimes: availableFiles,
+          }, effectiveCursorTime);
+          layer.resolved = match;
+          layer.file = match?.sampleFile || availableFiles[availableFiles.length - 1];
+        } else if (isOverlayGroup && existingImg?.file) {
+          layer.file = existingImg.file;
+        } else if (win?.obsTime) {
           layer.file = win.obsTime;
+        }
+        if (isTimeStep && isOverlayGroup && existingImg && existingImg.file === layer.file) {
+          existingImg.resolved = layer.resolved;
+          return;
         }
         await loadImageLayer(map, layer, win);
       }

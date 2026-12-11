@@ -46,7 +46,8 @@ export function layerNeedsRecalc(layer, winObj, map) {
     const isObs = isUpper || isSurface || Boolean(winObj.isObservation);
 
     // Vertical level check
-    const hasLevel = winObj.activeGroup?.hasLevel !== false && layer.model !== "SURFACE" && layer.level !== 0 && winObj.level !== null && winObj.level !== undefined;
+    const isOverlay = Boolean(winObj.activeGroup?.isOverlay);
+    const hasLevel = !isOverlay && winObj.activeGroup?.hasLevel !== false && layer.model !== "SURFACE" && layer.level !== 0 && winObj.level !== null && winObj.level !== undefined;
     if (hasLevel) {
       if (layer.level === undefined || layer.level === null) return true;
       if (Number(layer.level) !== Number(winObj.level)) return true;
@@ -86,13 +87,19 @@ export function layerNeedsRecalc(layer, winObj, map) {
       }
     } else {
       if (winObj.obsTime) {
-        let expectedObs = winObj.obsTime;
-        if (typeof expectedObs === "string" && expectedObs.length === 14 && !expectedObs.includes(".")) {
-          expectedObs = `${expectedObs}.000`;
+        if (winObj.activeGroup?.isOverlay) {
+          const expectedOverlayFile = layer.resolved?.sampleFile || layer.file || layer.obsTime;
+          if (!expectedOverlayFile) return true;
+          if (layer.file && expectedOverlayFile && layer.file !== expectedOverlayFile) return true;
+        } else {
+          let expectedObs = winObj.obsTime;
+          if (typeof expectedObs === "string" && expectedObs.length === 14 && !expectedObs.includes(".")) {
+            expectedObs = `${expectedObs}.000`;
+          }
+          if (layer.file && layer.file !== expectedObs) return true;
+          if (layer.obsTime && layer.obsTime !== expectedObs) return true;
+          if (!layer.file && !layer.obsTime) return true;
         }
-        if (layer.file && layer.file !== expectedObs) return true;
-        if (layer.obsTime && layer.obsTime !== expectedObs) return true;
-        if (!layer.file && !layer.obsTime) return true;
       }
     }
   }
@@ -188,18 +195,18 @@ export async function recalcAndRerenderLayer(map, layer, winObj) {
       (!isDefaultParent
         ? `contour-surface-${(layer.element || "SLP").toLowerCase()}-${parentId}`
         : `contour-surface-${(layer.element || "SLP").toLowerCase()}`);
-    layer.id = targetId;
-    layer.obsTime = winObj?.obsTime || layer.obsTime;
-    layer.file = winObj?.obsTime || layer.file;
-
     const winLayers = getLayersForWindow(winObj);
     const stnLayer = (parentId ? winLayers.find((l) => l.id === parentId) : null) || winLayers.find((l) => l.type === "station" && l.model === "SURFACE");
+    const targetObsFile = winObj?.activeGroup?.isOverlay ? (stnLayer?.file || layer.file || winObj?.obsTime) : (winObj?.obsTime || layer.obsTime);
+    layer.id = targetId;
+    layer.obsTime = targetObsFile;
+    layer.file = targetObsFile;
     let stations = stnLayer?.stationsGeoJSON || (typeof getStationGeoJSON === "function" ? getStationGeoJSON(map) : null);
 
     if (!stations || !stations.features || stations.features.length < 3) {
       try {
         const { fetchStationObservations } = await import("../../api/catalogApi.js");
-        stations = await fetchStationObservations("SURFACE/PLOT", winObj?.obsTime);
+        stations = await fetchStationObservations(stnLayer?.path || "SURFACE/PLOT_GLOBAL_3H", targetObsFile);
       } catch {}
     }
 
@@ -209,8 +216,8 @@ export async function recalcAndRerenderLayer(map, layer, winObj) {
         ...(layer.config || {}),
         layerId: targetId,
         visible: true,
-        obsTime: winObj?.obsTime,
-        file: winObj?.obsTime,
+        obsTime: targetObsFile,
+        file: targetObsFile,
         lineColor: layer.color || layer.config?.lineColor,
       };
       if (elem === "VOR" || elem === "DIV") {

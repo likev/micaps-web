@@ -263,10 +263,10 @@ export async function resolveLatestForecastCycle(model = "ECMWF_HR", element = "
  * (C012_<ts>_FY4B.AWX -> C013_<ts>_FY4B.AWX), so match the same timestamp (or the
  * nearest scan within 1 h when that channel lacks it) instead of jumping to latest.
  */
-export function matchCurrentObsFile(currentFile, files, isSatellite = false) {
+export function matchCurrentObsFile(currentFile, files, allowTimestampMatch = false) {
   if (!currentFile || !Array.isArray(files) || files.length === 0) return null;
   if (files.includes(currentFile)) return currentFile;
-  if (!isSatellite) return null;
+  if (!allowTimestampMatch) return null;
   const target = parseTimestamp(currentFile);
   if (target === null) return null;
   let best = null;
@@ -308,6 +308,7 @@ export async function syncObservationTimeline(path, currentFile = null, winTitle
       setTimelineMode("obs", timelineData);
     }
   };
+  const matchByTimestamp = Boolean(isSatellite || options?.matchByTimestamp);
   const targetLevel = options?.level ?? win?.level;
   const treeOpts = { ...(forceLatest ? { bypassCache: true } : {}) };
   if (targetLevel !== null && targetLevel !== undefined && targetLevel !== "") {
@@ -336,7 +337,7 @@ export async function syncObservationTimeline(path, currentFile = null, winTitle
           : chronologicalFiles.slice(-treeLimit);
 
         const filteredFiles = filterObsFilesByStep(rawFiles, stepLength, isUpper);
-        const keptFile = !forceLatest ? matchCurrentObsFile(currentFile, filteredFiles, isSatellite) : null;
+        const keptFile = !forceLatest ? matchCurrentObsFile(currentFile, filteredFiles, matchByTimestamp) : null;
         let targetFile = keptFile
           ? keptFile
           : (filteredFiles.length > 0 ? filteredFiles[filteredFiles.length - 1] : rawFiles[rawFiles.length - 1]);
@@ -353,7 +354,7 @@ export async function syncObservationTimeline(path, currentFile = null, winTitle
   }
   const rawFallback = [...mockObsFiles];
   const filteredFallback = filterObsFilesByStep(rawFallback, stepLength, isUpper);
-  const keptFallback = !forceLatest ? matchCurrentObsFile(currentFile, filteredFallback, isSatellite) : null;
+  const keptFallback = !forceLatest ? matchCurrentObsFile(currentFile, filteredFallback, matchByTimestamp) : null;
   let fallbackFile = keptFallback
     ? keptFallback
     : (filteredFallback.length > 0 ? filteredFallback[filteredFallback.length - 1] : rawFallback[rawFallback.length - 1]);

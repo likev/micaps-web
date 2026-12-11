@@ -4,6 +4,7 @@ import { isCached, fetchJson } from "../api/apiClient.js";
 import { getLayersForWindow } from "../ui/layerControl.js";
 import { isSatelliteLayer, collectSatelliteItems } from "./satellitePrefetch.js";
 import { getPrefetchConfig } from "../config/presets.js";
+import { resolveLayerTime, parseTimestamp } from "../utils/timeResolver.js";
 
 export const VERTICAL_LEVELS = [1000, 925, 850, 700, 500, 400, 300, 200, 100];
 
@@ -336,6 +337,27 @@ function collectNwpItems(win, targetPeriod, cycle, hasRasterActive, direction, o
   return items;
 }
 
+function resolveOverlayObsFileForLayer(layer, targetObsFile, activeGroup) {
+  if (!activeGroup?.isOverlay) return targetObsFile;
+  if (Array.isArray(layer?.sampleTimes) && layer.sampleTimes.length > 0) {
+    if (layer.sampleTimes.includes(targetObsFile)) return targetObsFile;
+    const targetMs = parseTimestamp(targetObsFile);
+    if (targetMs === null) return null;
+    const match = resolveLayerTime({
+      ...layer,
+      policy: layer.policy || layer.config?.policy || "hold",
+      sampleTimes: layer.sampleTimes,
+    }, targetMs);
+    if (!match?.sampleFile || match.sampleFile === layer.file) return null;
+    return match.sampleFile;
+  }
+  // Avoid prefetching satellite-prefixed filenames against non-satellite station paths
+  if (typeof targetObsFile === "string" && /^C\d{3}_|FY4|FY2/i.test(targetObsFile) && layer?.model !== "SATELLITE") {
+    return null;
+  }
+  return targetObsFile;
+}
+
 function collectObsItems(win, targetObsFile, direction, overrideLevel = null) {
   const items = [];
   const activeGroup = win.activeGroup;
@@ -343,10 +365,12 @@ function collectObsItems(win, targetObsFile, direction, overrideLevel = null) {
   if (activeGroup && Array.isArray(activeGroup.layers) && activeGroup.layers.length > 0) {
     for (const layer of activeGroup.layers) {
       if (layer.type === "station") {
+        const layerFile = resolveOverlayObsFileForLayer(layer, targetObsFile, activeGroup);
+        if (!layerFile) continue;
         const model = layer.model || win.model || "SURFACE";
         const element = layer.element || win.element || "PLOT";
         const isTLogP = element === "TLOGP" || (layer.path && layer.path.includes("TLOGP"));
-        let lvl = isTLogP ? null : (overrideLevel !== null ? overrideLevel : (win.level ?? layer.level));
+        let lvl = isTLogP ? null : (overrideLevel !== null ? overrideLevel : (activeGroup.isOverlay ? layer.level : (win.level ?? layer.level)));
 
         const obsPath = isTLogP
           ? (layer.path || "UPPER_AIR/TLOGP")
@@ -354,7 +378,7 @@ function collectObsItems(win, targetObsFile, direction, overrideLevel = null) {
             ? `UPPER_AIR/${element}/${lvl}`
             : (layer.path || (model === "UPPER_AIR" ? `UPPER_AIR/${element}/${lvl || 500}` : `${model}/${element}`));
 
-        items.push({ type: "station", path: obsPath, file: targetObsFile, direction, level: lvl });
+        items.push({ type: "station", path: obsPath, file: layerFile, direction, level: lvl });
       } else if (layer.type === "tlogp" || (layer.model === "UPPER_AIR" && layer.element === "TLOGP")) {
         const activeStationId = layer.config?.stationId || win?.tlogpStation || layer.stationId || "58362";
 

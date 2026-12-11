@@ -75,6 +75,7 @@
     isSatelliteWindow,
     isRadarWindow,
     applyPresetToWindow,
+    applyOverlayPresetToWindow,
     stepWindowTimeline,
     beginSharedSweep,
     sharedSweepAlive,
@@ -1270,7 +1271,32 @@
     win.loadSeq = loadSeq;
     win._forecastRefreshSeq = (win._forecastRefreshSeq || 0) + 1;
     const previousGroupId = win.activeGroup?.id;
-    applyPresetToWindow(win, group, overrideLevel);
+    const existingWinLayers = getLayersForWindow(win.id) || [];
+    const hasExistingWeather = existingWinLayers.some(
+      (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles")
+    );
+    const isReloadSameMerged = Boolean(win.activeGroup && group === win.activeGroup);
+    const isOverlayLoad = Boolean(
+      app.overlayMode &&
+      hasExistingWeather &&
+      !isReloadSameMerged &&
+      win.activeGroup &&
+      Array.isArray(win.activeGroup.layers) &&
+      win.activeGroup.layers.length > 0 &&
+      !shouldHideTimelineForGroup(group) &&
+      !isProfilePanelWindow(win)
+    );
+
+    let addedOverlayLayers = null;
+    if (isOverlayLoad) {
+      const overlayRes = applyOverlayPresetToWindow(win, group, overrideLevel);
+      addedOverlayLayers = overlayRes?.addedLayers || [];
+      if (win === activeWin) {
+        app.level = win.level ?? null;
+      }
+    } else if (!isReloadSameMerged || !win.activeGroup?.isOverlay) {
+      applyPresetToWindow(win, group, overrideLevel);
+    }
     const groupCopy = win.activeGroup;
     if (!groupCopy || !Array.isArray(groupCopy.layers)) {
       console.error("[App] Load Data aborted: activeGroup has no layers", groupCopy);
@@ -1294,32 +1320,34 @@
     const isSpecialProfile = shouldHideTimelineForGroup(groupCopy);
 
     if (win.isObservation) {
-      // Clear stale obs state so loadPresetGroup per-layer sync lands on latest
-      // (single source of truth, per-layer path, bypassCache). Do NOT pre-sync
-      // here with a generic path — it would set _obsTimeline and prevent
-      // forceLatest detection inside the loader, or downgrade via stale cache.
-      win.obsTime = null;
-      win._obsTimeline = null;
-      win._obsTimelinePath = null;
-      // v1.1.0 step defaults: upper-air/TLOGP 12h (08:00/20:00), surface 3h.
-      // Coerce BEFORE the loader syncs so its 08:00/20:00 filter and latest
-      // target use a valid step (a stale 3h carried from surface would admit
-      // 02:00/14:00 soundings and desync map vs chips).
-      const isUpperLoad =
-        /upper|tlogp/i.test(groupCopy.id || "") ||
-        (Array.isArray(groupCopy.layers) && groupCopy.layers.some((l) =>
-          l?.model === "UPPER_AIR" || String(l?.path || "").includes("TLOGP") || l?.element === "TLOGP"));
-      const defaultStep = isUpperLoad ? 12 : 3;
-      const validSteps = getObsStepOptions({ isUpper: isUpperLoad, isSatellite: isSatelliteGroup(groupCopy) });
-      let coercedStep = parseFloat(win.stepLength);
-      if (!validSteps.includes(coercedStep)) coercedStep = defaultStep;
-      if (previousGroupId !== groupCopy.id) coercedStep = defaultStep;
-      win.stepLength = coercedStep;
-      const tl = getOrCreateTimeline(win.id);
-      tl.currentMode = "obs";
-      tl.currentStepLength = coercedStep;
-      tl.isUpperAirMode = isUpperLoad;
-    } else if (!isSpecialProfile) {
+      if (!isOverlayLoad) {
+        // Clear stale obs state so loadPresetGroup per-layer sync lands on latest
+        // (single source of truth, per-layer path, bypassCache). Do NOT pre-sync
+        // here with a generic path — it would set _obsTimeline and prevent
+        // forceLatest detection inside the loader, or downgrade via stale cache.
+        win.obsTime = null;
+        win._obsTimeline = null;
+        win._obsTimelinePath = null;
+        // v1.1.0 step defaults: upper-air/TLOGP 12h (08:00/20:00), surface 3h.
+        // Coerce BEFORE the loader syncs so its 08:00/20:00 filter and latest
+        // target use a valid step (a stale 3h carried from surface would admit
+        // 02:00/14:00 soundings and desync map vs chips).
+        const isUpperLoad =
+          /upper|tlogp/i.test(groupCopy.id || "") ||
+          (Array.isArray(groupCopy.layers) && groupCopy.layers.some((l) =>
+            l?.model === "UPPER_AIR" || String(l?.path || "").includes("TLOGP") || l?.element === "TLOGP"));
+        const defaultStep = isUpperLoad ? 12 : 3;
+        const validSteps = getObsStepOptions({ isUpper: isUpperLoad, isSatellite: isSatelliteGroup(groupCopy) });
+        let coercedStep = parseFloat(win.stepLength);
+        if (!validSteps.includes(coercedStep)) coercedStep = defaultStep;
+        if (previousGroupId !== groupCopy.id) coercedStep = defaultStep;
+        win.stepLength = coercedStep;
+        const tl = getOrCreateTimeline(win.id);
+        tl.currentMode = "obs";
+        tl.currentStepLength = coercedStep;
+        tl.isUpperAirMode = isUpperLoad;
+      }
+    } else if (!isSpecialProfile && !isOverlayLoad) {
       const pLayer = groupCopy.layers?.find((l) => l.type === "contour" || l.type === "wind");
       const targetLevel = groupCopy.hasLevel === false ? null : (win.level || 500);
       const cycles = await resolveForecastCycles(pLayer?.model || "ECMWF_HR", pLayer?.element || "TMP", targetLevel, true);
@@ -1359,7 +1387,8 @@
 
     try {
       const targetLevel = groupCopy.hasLevel === false ? null : (overrideLevel ?? win.level ?? groupCopy.defaultLevel);
-      await loadPresetGroup(map, groupCopy, win.period, targetLevel, win, false, loadSeq);
+      const loadOpts = isOverlayLoad ? { overlay: true, overlayLayers: addedOverlayLayers } : {};
+      await loadPresetGroup(map, groupCopy, win.period, targetLevel, win, false, loadSeq, loadOpts);
     } catch (err) {
       console.error("[App] Load Data failed:", err);
       showToast("error", `Load Data failed: ${err?.message || err}`);
@@ -1385,7 +1414,7 @@
         let step = parseFloat(win.stepLength);
         if (!validSteps.includes(step)) step = parseFloat(t.stepLength);
         if (!validSteps.includes(step)) step = defaultStep;
-        if (previousGroupId !== groupCopy.id) step = defaultStep;
+        if (!isOverlayLoad && previousGroupId !== groupCopy.id) step = defaultStep;
         win.stepLength = step;
         tl.currentStepLength = step;
         if (win._obsTimeline) win._obsTimeline.stepLength = step;
@@ -1638,8 +1667,11 @@
           win._obsTimeline.stepLength = stepLen;
         }
         if (win.activeGroup && Array.isArray(win.activeGroup.layers)) {
+          const isOverlay = Boolean(win.activeGroup.isOverlay);
           for (const l of win.activeGroup.layers) {
-            l.file = win.obsTime;
+            if (!isOverlay || (Array.isArray(l.sampleTimes) && l.sampleTimes.includes(win.obsTime))) {
+              l.file = win.obsTime;
+            }
           }
         }
         const tl = getOrCreateTimeline(win.id);
@@ -1732,8 +1764,11 @@
           }
         }
         if (win.activeGroup && Array.isArray(win.activeGroup.layers)) {
+          const isOverlay = Boolean(win.activeGroup.isOverlay);
           for (const l of win.activeGroup.layers) {
-            l.file = fileForWin;
+            if (!isOverlay || (Array.isArray(l.sampleTimes) && l.sampleTimes.includes(fileForWin))) {
+              l.file = fileForWin;
+            }
           }
         }
         if (map) {

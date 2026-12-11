@@ -39,17 +39,17 @@ export function handleRemoveAction(map, layerId, layer, win) {
     // Only derived overlays (added at runtime) are removed from the per-window copy;
     // their global persistence is handled by removeDerivedLayerFromPreset (+ autosave).
     const activeGroup = win?.activeGroup || appState.get("activeGroup");
-    if (activeGroup?.id) {
+    if (activeGroup?.id || activeGroup?.isOverlay) {
       const isDerivedOverlay = Boolean(layer.derivedFrom || layer.id?.startsWith("contour-surface-") || layer.id?.startsWith("contour-sounding-"));
-      if (isDerivedOverlay) {
+      if (isDerivedOverlay && activeGroup?.id) {
         removeDerivedLayerFromPreset(activeGroup.id, layer);
-        if (Array.isArray(activeGroup.layers)) {
-          const aIdx = activeGroup.layers.findIndex(
-            (l) => l.id === layerId || (l.model === layer.model && l.element === layer.element)
-          );
-          if (aIdx >= 0) {
-            activeGroup.layers.splice(aIdx, 1);
-          }
+      }
+      if ((isDerivedOverlay || activeGroup?.isOverlay) && Array.isArray(activeGroup.layers)) {
+        const aIdx = activeGroup.layers.findIndex(
+          (l) => l.id === layerId || (l.model === layer.model && l.element === layer.element && (!l.id || l.id === layerId))
+        );
+        if (aIdx >= 0) {
+          activeGroup.layers.splice(aIdx, 1);
         }
       }
     }
@@ -89,6 +89,9 @@ export function handleRemoveAction(map, layerId, layer, win) {
     if (Array.isArray(win?.layerSnapshots)) {
       win.layerSnapshots = win.layerSnapshots.filter((s) => s.id !== layerId && s.id !== layer?.id);
     }
+    if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
+      win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
+    }
   } else if (layer.type === "tlogp") {
     removeTLogPLayer(map, win, layerId);
   } else if (layer.type === "timeheight") {
@@ -99,10 +102,19 @@ export function handleRemoveAction(map, layerId, layer, win) {
     removeHovmollerLayer(map, win, layerId);
   } else if (layer.type === "event") {
     removeEventLayer(map, win, layerId);
+    if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
+      win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
+    }
   } else if (layer.type === "profiler") {
     removeProfilerLayer(map, win, layerId);
+    if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
+      win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
+    }
   } else if (layer.type === "image") {
     removeImageLayer(map, win, layerId || layer?.id);
+    if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
+      win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
+    }
   }
 
   const isProfileType = layer?.type === "tlogp" || layer?.type === "timeheight" || layer?.type === "lineheight" || layer?.type === "hovmoller";

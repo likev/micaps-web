@@ -87,6 +87,7 @@
 [data-theme="light"] .btn-add-tab,
 [data-theme="light"] .btn-toggle-layers,
 [data-theme="light"] .btn-toggle-lighting,
+[data-theme="light"] .btn-toggle-load-mode,
 [data-theme="light"] .init-time-select,
 [data-theme="light"] .config-subtab-btn,
 [data-theme="light"] .btn-inline,
@@ -315,6 +316,19 @@
 }
 [data-theme="light"] .btn-toggle-lighting.active .toggle-switch-ui.on {
   background-color: #d4a72c !important;
+}
+
+[data-theme="light"] .btn-toggle-load-mode.active {
+  background-color: rgba(26, 127, 55, 0.12) !important;
+  border-color: #2da44e !important;
+  color: #1a7f37 !important;
+}
+[data-theme="light"] .btn-toggle-load-mode.active .toggle-state-pill.active {
+  background-color: rgba(26, 127, 55, 0.18) !important;
+  color: #1a7f37 !important;
+}
+[data-theme="light"] .btn-toggle-load-mode.active .toggle-switch-ui.on {
+  background-color: #2da44e !important;
 }
 
 [data-theme="light"] #sl-time-lead-label {

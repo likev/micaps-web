@@ -142,6 +142,10 @@
       reapplyLightingCompensation();
     }
   }
+
+  function toggleLoadMode() {
+    app.overlayMode = !app.overlayMode;
+  }
 </script>
 
 <footer id="status-bar" class="status-bar statebar" aria-label="Status Bar">
@@ -251,6 +255,41 @@
         <span id="status-probe-values" class="probe-values">{cursorProbeState.metValues}</span>
       {/if}
     </div>
+
+    <!-- Dataset Layer Load Mode toggle: Replace (default) vs Overlay -->
+    <button
+      id="btn-toggle-load-mode"
+      type="button"
+      class="btn-toggle-load-mode"
+      class:active={app.overlayMode}
+      class:hidden={ui.configOpen}
+      hidden={ui.configOpen}
+      role="switch"
+      aria-checked={app.overlayMode}
+      aria-label="Toggle Dataset Load Mode (Replace / Overlay)"
+      data-load-mode={app.overlayMode ? "overlay" : "replace"}
+      title={app.overlayMode
+        ? t("status.loadModeTitleOverlay")
+        : t("status.loadModeTitleReplace")}
+      onclick={toggleLoadMode}
+    >
+      <span class="load-mode-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor">
+          {#if app.overlayMode}
+            <path d="M2 2h7v7H2V2zm1 1v5h5V3H3zm4 4h7v7H7V7zm1 1v5h5V8H8z"/>
+          {:else}
+            <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zM3.5 3a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-9a.5.5 0 0 0-.5-.5h-9z"/>
+          {/if}
+        </svg>
+      </span>
+      <span class="load-mode-label">{t("status.loadMode")}</span>
+      <span class="toggle-switch-ui" class:on={app.overlayMode} aria-hidden="true">
+        <span class="toggle-thumb"></span>
+      </span>
+      <span class="toggle-state-pill" class:active={app.overlayMode}>
+        {app.overlayMode ? t("status.loadModeOverlay") : t("status.loadModeReplace")}
+      </span>
+    </button>
   </div>
 
   <!-- Right section: btn-toggle-layers with toggle switch UI -->
@@ -362,6 +401,49 @@
   }
 
   .lighting-label {
+    font-weight: 600;
+  }
+
+  .btn-toggle-load-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    margin-left: 10px;
+    border-radius: 4px;
+    background: var(--bg-card, #21262d);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+    color: var(--text-primary, #e6edf3);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+
+  .btn-toggle-load-mode:hover {
+    background: var(--bg-hover, #30363d);
+    border-color: rgba(46, 160, 67, 0.45);
+  }
+
+  .btn-toggle-load-mode.active {
+    background: rgba(46, 160, 67, 0.16);
+    border-color: rgba(46, 160, 67, 0.55);
+    color: #56d364;
+  }
+
+  .btn-toggle-load-mode.hidden {
+    display: none !important;
+  }
+
+  .load-mode-icon {
+    display: inline-flex;
+    align-items: center;
+    color: inherit;
+  }
+
+  .load-mode-label {
     font-weight: 600;
   }
 

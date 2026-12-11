@@ -260,6 +260,200 @@ export function applyPresetToWindow(win, group, overrideLevel = null, timelinesM
   return win;
 }
 
+function stampOverlayLayerMetadata(layer, sourceGroup, overrideLevel = null) {
+  if (!layer || typeof layer !== "object") return layer;
+  const copy = { ...layer };
+  if (copy.isObservation === undefined) {
+    copy.isObservation = Boolean(
+      sourceGroup?.isObservation ||
+      copy.model === "SURFACE" ||
+      copy.model === "UPPER_AIR" ||
+      copy.model === "SATELLITE" ||
+      copy.model === "SWAN_PRODUCT" ||
+      copy.model === "RADAR" ||
+      copy.model === "CLDAS" ||
+      copy.type === "station" ||
+      copy.type === "image" ||
+      copy.type === "event" ||
+      copy.type === "profiler"
+    );
+  }
+  if (!copy._sourceGroupId && sourceGroup?.id) {
+    copy._sourceGroupId = sourceGroup.id;
+  }
+  if (copy._hasLevel === undefined) {
+    copy._hasLevel = Boolean(
+      sourceGroup?.hasLevel !== false &&
+      copy.model !== "SURFACE" &&
+      copy.level !== 0 &&
+      (sourceGroup?.hasLevel === true || copy.level != null || sourceGroup?.defaultLevel != null)
+    );
+  }
+  if (copy._hasLevel) {
+    if (overrideLevel !== undefined && overrideLevel !== null) {
+      copy.level = overrideLevel;
+    } else if (copy.level === undefined || copy.level === null) {
+      const resolvedLvl = sourceGroup?.defaultLevel ?? null;
+      if (resolvedLvl !== null) copy.level = resolvedLvl;
+    }
+  }
+  if (copy.isObservation && !copy.policy && !copy.config?.policy && !copy.render?.policy) {
+    copy.policy = "hold";
+  }
+  return copy;
+}
+
+/**
+ * Merges an incoming preset group into an existing active group for Overlay mode.
+ * Preserves existing layers (including their cached sampleTimes), deduplicates by layer id,
+ * stamps per-layer observation/level/policy metadata, and returns { mergedGroup, addedLayers }.
+ */
+export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = null) {
+  if (!incomingGroup) return { mergedGroup: existingGroup || null, addedLayers: [] };
+  if (!existingGroup || !Array.isArray(existingGroup.layers)) {
+    const freshCopy = JSON.parse(JSON.stringify(incomingGroup));
+    if (Array.isArray(freshCopy.layers)) {
+      freshCopy.layers = freshCopy.layers.map((l) => {
+        delete l.sampleTimes;
+        delete l.obsFiles;
+        return stampOverlayLayerMetadata(l, freshCopy, overrideLevel);
+      });
+    }
+    return { mergedGroup: freshCopy, addedLayers: freshCopy.layers || [] };
+  }
+
+  const existingCopy = JSON.parse(JSON.stringify(existingGroup));
+  const incomingCopy = JSON.parse(JSON.stringify(incomingGroup));
+
+  const existingLayers = (existingCopy.layers || []).map((l) =>
+    stampOverlayLayerMetadata(l, existingCopy, null)
+  );
+  const incomingLayers = (incomingCopy.layers || []).map((l) => {
+    delete l.sampleTimes;
+    delete l.obsFiles;
+    return stampOverlayLayerMetadata(l, incomingCopy, overrideLevel);
+  });
+
+  const mergedLayers = [...existingLayers];
+  for (const inc of incomingLayers) {
+    const matchIdx = inc.id
+      ? mergedLayers.findIndex((l) => l && l.id === inc.id)
+      : -1;
+    if (matchIdx !== -1) {
+      mergedLayers[matchIdx] = inc;
+    } else {
+      mergedLayers.push(inc);
+    }
+  }
+
+  const prevIds = Array.isArray(existingCopy.overlaidGroupIds)
+    ? existingCopy.overlaidGroupIds
+    : (existingCopy.id ? [existingCopy.id] : []);
+  const alreadyOverlaid = Boolean(incomingCopy.id && prevIds.includes(incomingCopy.id));
+  const overlaidGroupIds = alreadyOverlaid
+    ? [...prevIds]
+    : [...prevIds, ...(incomingCopy.id ? [incomingCopy.id] : [])];
+
+  const combineNames = (a, b) => {
+    const sa = String(a || "").trim();
+    const sb = String(b || "").trim();
+    if (!sa) return sb;
+    if (!sb || alreadyOverlaid || sa.includes(sb)) return sa;
+    return `${sa} + ${sb}`;
+  };
+
+  const incomingHasLevel = Boolean(
+    incomingCopy.hasLevel !== false &&
+    (incomingCopy.hasLevel === true ||
+      incomingCopy.defaultLevel != null ||
+      (Array.isArray(incomingCopy.levels) && incomingCopy.levels.length > 0))
+  );
+
+  const mergedGroup = {
+    ...existingCopy,
+    isOverlay: true,
+    overlaidGroupIds,
+    layers: mergedLayers,
+    name: combineNames(existingCopy.name, incomingCopy.name),
+    isObservation: Boolean(existingCopy.isObservation),
+  };
+
+  if (existingCopy.name_en || incomingCopy.name_en) {
+    mergedGroup.name_en = combineNames(existingCopy.name_en || existingCopy.name, incomingCopy.name_en || incomingCopy.name);
+  }
+  if (existingCopy.name_zh || incomingCopy.name_zh) {
+    mergedGroup.name_zh = combineNames(existingCopy.name_zh || existingCopy.name, incomingCopy.name_zh || incomingCopy.name);
+  }
+
+  if (incomingHasLevel) {
+    mergedGroup.hasLevel = true;
+    mergedGroup.defaultLevel = overrideLevel ?? incomingCopy.defaultLevel ?? existingCopy.defaultLevel ?? null;
+    if (Array.isArray(incomingCopy.levels) && incomingCopy.levels.length > 0) {
+      mergedGroup.levels = [...incomingCopy.levels];
+    } else {
+      delete mergedGroup.levels;
+    }
+  }
+
+  return { mergedGroup, addedLayers: incomingLayers };
+}
+
+/**
+ * Overlays a preset group onto an existing window without resetting its timeline,
+ * observation cursor, step length, or existing weather layers.
+ */
+export function applyOverlayPresetToWindow(win, incomingGroup, overrideLevel = null, timelinesMap = null) {
+  if (!win || !incomingGroup) return null;
+  if (!win.activeGroup || !Array.isArray(win.activeGroup.layers) || win.activeGroup.layers.length === 0) {
+    applyPresetToWindow(win, incomingGroup, overrideLevel, timelinesMap);
+    return { mergedGroup: win.activeGroup, addedLayers: win.activeGroup?.layers || [] };
+  }
+
+  const { mergedGroup, addedLayers } = mergePresetGroups(win.activeGroup, incomingGroup, overrideLevel);
+  win.activeGroup = mergedGroup;
+
+  const incomingHasLevel = Boolean(
+    incomingGroup.hasLevel !== false &&
+    (incomingGroup.hasLevel === true ||
+      incomingGroup.defaultLevel != null ||
+      (Array.isArray(incomingGroup.levels) && incomingGroup.levels.length > 0))
+  );
+  if (incomingHasLevel) {
+    const nextLvl = overrideLevel ?? incomingGroup.defaultLevel ?? mergedGroup.defaultLevel;
+    if (nextLvl !== undefined && nextLvl !== null) {
+      win.level = nextLvl;
+    }
+  }
+
+  const locName = (getGlobalLocale() === "zh" && mergedGroup.name_zh)
+    ? mergedGroup.name_zh
+    : (mergedGroup.name || mergedGroup.name_en || mergedGroup.id);
+  win.title = locName;
+  win.baseTitle = locName;
+
+  const isSpecialProfile = shouldHideTimelineForGroup(mergedGroup);
+  uiState.timelineVisible = !isSpecialProfile;
+
+  if (timelinesMap) {
+    let tl = typeof timelinesMap.get === "function" ? timelinesMap.get(win.id) : timelinesMap[win.id];
+    if (!tl) {
+      tl = createTimelineState(win.id);
+      if (typeof timelinesMap.set === "function") {
+        timelinesMap.set(win.id, tl);
+      } else {
+        timelinesMap[win.id] = tl;
+      }
+    }
+    if (win.isObservation) {
+      tl.currentMode = "obs";
+    } else if (!isSpecialProfile) {
+      tl.currentMode = "nwp";
+    }
+  }
+
+  return { mergedGroup, addedLayers };
+}
+
 /**
  * Pure step calculator for advancing or reversing timeline steps in an isolated window timeline.
  */

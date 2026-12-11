@@ -89,7 +89,13 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
       win.derivedContourSnapshots = prevContours;
     }
     if (activeGroup.layers) {
+      const isChannelLevel = Array.isArray(activeGroup.levels) && activeGroup.levels.length > 0 && activeGroup.levels.every((x) => Number(x) >= 1 && Number(x) <= 36);
       for (const l of activeGroup.layers) {
+        if (activeGroup.isOverlay) {
+          if (l.model === "SURFACE" || l.level === 0 || l._hasLevel === false) continue;
+          const isSatChan = Boolean((l.model === "SATELLITE" || (l.path && l.path.includes("FY4"))) && !/AMV/i.test(String(l.element || l.path || l.id || "")));
+          if (isChannelLevel !== isSatChan) continue;
+        }
         if (l.model === "UPPER_AIR") {
           l.level = targetLevel;
           if (l.type === "station") {

@@ -27,4 +27,11 @@ export const I18N_EXTRAS = {
   "user.resetConfirm": { en: "Reset this user's custom config and colormaps back to System Default?", zh: "确定将该用户的自定义配置和色标恢复为系统默认吗？" },
   "user.delete": { en: "Delete", zh: "删除" },
   "user.deleteConfirm": { en: "Delete user profile \"{name}\" and its custom configuration?", zh: "确定删除用户配置 \"{name}\" 及其所有自定义文件吗？" },
+
+  // Dataset Layer Load Mode (Replace vs Overlay)
+  "status.loadMode": { en: "Load", zh: "加载" },
+  "status.loadModeReplace": { en: "Replace", zh: "替换" },
+  "status.loadModeOverlay": { en: "Overlay", zh: "叠加" },
+  "status.loadModeTitleReplace": { en: "Dataset Load Mode: Replace — loading a dataset replaces current window layers (Click to switch to Overlay mode)", zh: "数据集加载模式: 替换 — 加载新数据集将替换当前窗口图层 (点击切换为叠加模式)" },
+  "status.loadModeTitleOverlay": { en: "Dataset Load Mode: Overlay — loading a dataset overlays onto current window layers (Click to switch to Replace mode)", zh: "数据集加载模式: 叠加 — 加载新数据集将叠加到当前窗口图层 (点击切换为替换模式)" },
 };

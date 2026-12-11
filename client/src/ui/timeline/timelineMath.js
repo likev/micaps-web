@@ -115,6 +115,37 @@ export function formatStepLabel(step) {
 }
 
 /**
+ * Estimates the native observation cadence (in minutes) from a list of filenames,
+ * falling back to path/group heuristics when fewer than 2 timestamped files exist.
+ */
+export function estimateCadenceMinutes(files = [], path = "") {
+  if (Array.isArray(files) && files.length >= 2) {
+    const timestamps = files
+      .slice(-30)
+      .map((f) => parseTimestamp(f))
+      .filter((t) => typeof t === "number" && Number.isFinite(t))
+      .sort((a, b) => a - b);
+    const diffs = [];
+    for (let i = 1; i < timestamps.length; i++) {
+      const diffMin = (timestamps[i] - timestamps[i - 1]) / 60000;
+      if (diffMin > 0.5) diffs.push(diffMin);
+    }
+    if (diffs.length > 0) {
+      diffs.sort((a, b) => a - b);
+      return diffs[Math.floor(diffs.length / 2)];
+    }
+  }
+  const s = String(path || "").toUpperCase();
+  if (/SWAN|RADAR|5MIN|6MIN|1MIN/.test(s)) return 6;
+  if (/10MIN|LIGHTNING_10MIN/.test(s)) return 10;
+  if (/FY4|FY-4/.test(s)) return 15;
+  if (/FY2|FY-2|CLDAS|1H|PLOT_ALL|LIGHTNING_1H/.test(s)) return 60;
+  if (/UPPER_AIR|TLOGP/.test(s)) return 720;
+  if (/SATELLITE/.test(s)) return 15;
+  return 180;
+}
+
+/**
  * Filters observation files to a time range window (in hours) anchored at the latest scan.
  * Expands backward if activeFile falls earlier than the cutoff. rangeHours <= 0 returns all files.
  */

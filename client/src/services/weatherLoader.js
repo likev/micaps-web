@@ -6,7 +6,7 @@ import { flushContourSource } from "../layers/contour/contourMapSync.js";
 import { renderBinaryRaster, renderGridRaster } from "../layers/rasterLayer.js";
 import { renderWindStreamlines, stopWindAnimation, renderGridWindBarbs, removeGridWindBarbs } from "../layers/windLayer.js";
 import { fetchGridData, fetchGridBinaryStream, fetchTree } from "../api/catalogApi.js";
-import { getObsTreeLimit } from "../ui/timeline/timelineMath.js";
+import { getObsTreeLimit, estimateCadenceMinutes } from "../ui/timeline/timelineMath.js";
 import { updateLegend, removeLegend } from "../ui/legend.js";
 import { appState } from "../store/appState.js";
 import { resolveLatestForecastCycle, syncObservationTimeline } from "../utils/timelineSync.js";
@@ -54,14 +54,18 @@ export async function loadWeatherField(map, model, element, level, period, custo
   const isDIV = element === "DIV";
   const isDerivedWind = element === "WIND" && (customOptions?.type === "contour" || (customOptions?.id && customOptions.id.startsWith("contour-")) || customOptions?.derivedFrom);
   const isVortDiv = isVOR || isDIV || isDerivedWind;
-  const isObservationProduct = Boolean(
-    customOptions?.isObservation ||
-    win?.isObservation ||
+  const isOverlayGroup = Boolean(win?.activeGroup?.isOverlay || customOptions?.isOverlay);
+  const isOverlayAdd = Boolean(customOptions?.isOverlayAdd);
+  const explicitObsFlag = customOptions?.isObservation;
+  const isKnownObsModel = Boolean(
     model === "SWAN_PRODUCT" ||
     model === "SATELLITE" ||
     model === "CLDAS" ||
     (customOptions?.path && (customOptions.path.includes("SWAN") || customOptions.path.includes("SATELLITE") || customOptions.path.includes("FY4") || customOptions.path.includes("FY2") || customOptions.path.includes("CLDAS")))
   );
+  const isObservationProduct = explicitObsFlag !== undefined
+    ? Boolean(explicitObsFlag || isKnownObsModel)
+    : Boolean(win?.isObservation || isKnownObsModel);
 
   let cycle = win?.forecastCycle;
   if (!cycle && !isObservationProduct) {
@@ -161,17 +165,40 @@ export async function loadWeatherField(map, model, element, level, period, custo
     });
   }
 
-  if (isObservationProduct && dataPath && (!win?._obsTimeline || !isTimeStep)) {
+  let shouldSyncObsTimeline = false;
+  if (isObservationProduct && dataPath) {
+    if (!win?._obsTimeline) {
+      shouldSyncObsTimeline = true;
+    } else if (isOverlayAdd) {
+      if (win._obsTimelinePath === dataPath) {
+        shouldSyncObsTimeline = true;
+      } else {
+        const existingCadence = estimateCadenceMinutes(win._obsTimeline.files, win._obsTimelinePath);
+        const incomingCadence = estimateCadenceMinutes(availableFiles, dataPath);
+        shouldSyncObsTimeline = incomingCadence < existingCadence;
+      }
+    } else if (!isTimeStep) {
+      shouldSyncObsTimeline = !isOverlayGroup || win._obsTimelinePath === dataPath;
+    }
+  }
+
+  if (shouldSyncObsTimeline) {
     try {
       // Only a FRESH observation load (no timeline / file yet) jumps to the latest
       // file and resets the step length to its default. A vertical level/channel
-      // step (Up/Down) arrives here with isTimeStep=false too, but must keep the
-      // user's step length and time position. Mirrors presetLoader's freshObsLoad.
-      const freshObsLoad = !isTimeStep && !win?._obsTimeline && !win?.obsTime;
-      const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, win?.title || name, win, { forceLatest: freshObsLoad, level: targetLevel });
+      // step (Up/Down) or overlay add arrives here with isTimeStep=false too, but
+      // must keep the user's step length and time position. Mirrors presetLoader's freshObsLoad.
+      const freshObsLoad = !isTimeStep && !isOverlayAdd && !win?._obsTimeline && !win?.obsTime;
+      const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, win?.title || name, win, {
+        forceLatest: freshObsLoad,
+        matchByTimestamp: isOverlayAdd,
+        level: targetLevel,
+      });
       if (win && syncFile) {
         win.obsTime = syncFile;
         win.obsFile = syncFile;
+        const syncedTs = parseTimestamp(syncFile);
+        if (syncedTs) win.wallClockCursor = syncedTs;
       }
     } catch (e) {
       console.warn("[weatherLoader] syncObservationTimeline failed:", e);
@@ -217,7 +244,9 @@ export async function loadWeatherField(map, model, element, level, period, custo
     effectivePeriod = Number(effectivePeriod);
   }
 
-  const isObsMode = isObservationProduct || Boolean(win?.isObservation || (!win?.forecastCycle && win?.obsTime));
+  const isObsMode = explicitObsFlag === false
+    ? isKnownObsModel
+    : (isObservationProduct || Boolean(win?.isObservation || (!win?.forecastCycle && win?.obsTime)));
   const isLive = win?.timelineMode === "live";
   const policy = (customOptions?.policy || customOptions?.config?.policy || (isObsMode ? "hold" : "nearest")).toLowerCase();
   const hasPolicy = Boolean(customOptions?.policy || customOptions?.config?.policy);
@@ -231,21 +260,45 @@ export async function loadWeatherField(map, model, element, level, period, custo
     const targetFile = customOptions?.obsFile || win?.obsTime || win?.obsFile;
     if (targetFile && candidateFiles.includes(targetFile)) {
       file = targetFile;
+      const fileTs = parseTimestamp(file) || getReferenceNowMs();
+      resolved = {
+        status: "exact",
+        isHardStale: false,
+        sampleFile: file,
+        targetTime: fileTs,
+        sampleTime: fileTs,
+      };
+    } else if (isOverlayGroup || cursorTime) {
+      const layerMetaForResolve = {
+        id: layerId,
+        model,
+        element,
+        level: targetLevel,
+        policy: customOptions?.policy || customOptions?.config?.policy || "hold",
+        tolerance: customOptions?.tolerance || customOptions?.config?.tolerance,
+        offset: rawOffset,
+        sampleTimes: candidateFiles,
+      };
+      resolved = resolveLayerTime(layerMetaForResolve, cursorTime, { forceLatestAt: isLive });
+      file = resolved?.sampleFile || candidateFiles[candidateFiles.length - 1];
     } else {
       file = candidateFiles[candidateFiles.length - 1];
+      const fileTs = parseTimestamp(file) || getReferenceNowMs();
+      resolved = {
+        status: "exact",
+        isHardStale: false,
+        sampleFile: file,
+        targetTime: fileTs,
+        sampleTime: fileTs,
+      };
     }
-    if (win && file) {
+    const isTimelineOwner = !isOverlayGroup || !win?._obsTimelinePath || win._obsTimelinePath === dataPath;
+    if (win && file && isTimelineOwner) {
       win.obsTime = file;
       win.obsFile = file;
     }
-    const fileTs = parseTimestamp(file) || getReferenceNowMs();
-    resolved = {
-      status: "exact",
-      isHardStale: false,
-      sampleFile: file,
-      targetTime: fileTs,
-      sampleTime: fileTs,
-    };
+  } else if (isObsMode && candidateFiles.length === 0 && isOverlayGroup && existingLayer?.file) {
+    file = existingLayer.file;
   } else if (candidateFiles.length > 0 && (hasPolicy || hasOffset || isObsMode)) {
     const layerMetaForResolve = {
       id: layerId,
@@ -440,6 +493,29 @@ export async function loadWeatherField(map, model, element, level, period, custo
       },
     }, win);
 
+    if (win && getActiveWindow() === win) {
+      syncLayerControlForWindow(win);
+    }
+    return;
+  }
+
+  // In overlay mode, if stepping time resolves to the exact same file already
+  // rendered on this layer (e.g. coarser cadence holding previous timestamp),
+  // keep the existing visuals with no re-fetch, no flicker, and no errors.
+  if (
+    isTimeStep &&
+    isOverlayGroup &&
+    existingLayer &&
+    existingLayer.file === file &&
+    existingLayer.gridData &&
+    existingLayer.visible === isVisible &&
+    String(existingLayer.level ?? "") === String(targetLevel ?? "") &&
+    existingLayer.path === dataPath
+  ) {
+    existingLayer.resolved = resolved;
+    existingLayer.status = resolved.status;
+    existingLayer.isSoftStale = resolved.status === "soft-stale";
+    existingLayer.isHardStale = resolved.isHardStale;
     if (win && getActiveWindow() === win) {
       syncLayerControlForWindow(win);
     }
@@ -738,6 +814,10 @@ export async function loadWeatherField(map, model, element, level, period, custo
       schedulePrefetch(win, 150, prefetchOpts);
     }
   } catch (err) {
+    if (isOverlayGroup && isTimeStep && existingLayer?.gridData) {
+      console.warn(`[weatherLoader] Keeping previous data for overlaid layer ${layerId} (${existingLayer.file}); fetch failed for ${path}/${file}:`, err?.message || err);
+      return;
+    }
     console.error(`[Bootstrap] Field load failed for ${path}/${file}:`, err);
     showErrorToast(`Failed to load ${element}${hasLevel ? ` ${level}hPa` : ""}: ${err.message || err}`);
   }
