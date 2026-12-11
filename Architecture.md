@@ -1,6 +1,6 @@
-# MICAPS-Web Architecture & Technical Reference (v1.13.0)
+# MICAPS-Web Architecture & Technical Reference (v1.13.4+)
 
-This document provides in-depth technical documentation for the architecture, data pipeline, API specifications, build workflows, and directory structure of **MICAPS-Web** (v1.13.0).
+This document provides in-depth technical documentation for the architecture, data pipeline, API specifications, plugin subsystem, build workflows, and directory structure of **MICAPS-Web** (`v1.13.4+`).
 
 ---
 
@@ -79,6 +79,15 @@ This document provides in-depth technical documentation for the architecture, da
   - [16.4. FY-2G AMV Discrete Vector Decoding](#164-fy-2g-amv-discrete-vector-decoding)
   - [16.5. FY-2G DUST RGB BMP Image Pipeline & Native MapLibre Layer](#165-fy-2g-dust-rgb-bmp-image-pipeline--native-maplibre-layer)
   - [16.6. Presets, Navigation & Client UI Integration](#166-presets-navigation--client-ui-integration)
+  - [16.7. Satellite Prefetch & Backend Warming Pipeline (`POST /api/prefetch`)](#167-satellite-prefetch--backend-warming-pipeline-post-apiprefetch)
+- [17. Workstation Evolution (v1.12 – v1.13.4+)](#17-workstation-evolution-v112--v1134)
+  - [17.1. Replace / Overlay Load Mode & Dataset Group Focus Ownership](#171-replace--overlay-load-mode--dataset-group-focus-ownership)
+  - [17.2. High-Cadence Observation Time Scrubber & Gap Compression](#172-high-cadence-observation-time-scrubber--gap-compression)
+  - [17.3. 1-Minute Silent Auto-Refresh & Streamlined Status Bar](#173-1-minute-silent-auto-refresh--streamlined-status-bar)
+  - [17.4. User Plugin Subsystem (`server/plugins/` & Shadow DOM Host)](#174-user-plugin-subsystem-serverplugins--shadow-dom-host)
+  - [17.5. Multi-User Config Profiles, Title Templates & Station Plot Scale](#175-multi-user-config-profiles-title-templates--station-plot-scale)
+  - [17.6. Opt-In Server HTTP Gzip Compression (`-gzip`)](#176-opt-in-server-http-gzip-compression--gzip)
+  - [17.7. Lightweight E2E Verification (`scripts/runner_tinybrowser.mjs`)](#177-lightweight-e2e-verification-scriptsrunner_tinybrowsermjs)
 
 
 ---
@@ -93,7 +102,8 @@ graph TD
     end
 
     subgraph Backend ["Go Backend Server (./server)"]
-        Config["Runtime Config & CLI Flags (-host, -cport, -port, -mock)"]
+        Config["Runtime Config & CLI Flags (-host, -cport, -port, -mock, -gzip, -plugins-dir)"]
+        GzipMW["Optional Pooled Gzip Middleware (-gzip, default false)"]
         Translator["CQL AddressTranslator (Dynamic IP/Port Rewriter)"]
         Gocql["gocql Session (CQL Binary Protocol v4)"]
         Decompress["Gzip Payload Decompressor"]
@@ -139,8 +149,8 @@ graph TD
     end
 
     subgraph Testing ["Automated Verification Test Suites"]
-        GoTest["Go Test Suite (Parser QC, MDFS Headers, Config)"]
-        BunTest["Bun Test Runner (486 Tests: QC, Contours, Prefetch, T-lnP, Time-Height)"]
+        GoTest["Go Test Suite (Parser QC, MDFS Headers, Plugins, Gzip Middleware, Config)"]
+        BunTest["Bun Test Runner (1,600 Tests across 160 Files + tinybrowser E2E Smoke Runner)"]
         GoTest -->|Validate Parser & Normalization| Backend
         BunTest -->|Test QC, Interpolation, Contours, Prefetch, Soundings| Frontend
     end
@@ -174,8 +184,19 @@ micaps-web/
 │   ├── handler/
 │   │   ├── catalog_handler.go        # REST catalog endpoints
 │   │   ├── grid_handler.go           # NWP JSON and binary Float32 streaming handlers
+│   │   ├── derived_handler.go        # Virtual /api/derived/ kinematics & station contour endpoints
 │   │   ├── station_handler.go        # GeoJSON station observation handler
-│   │   └── static_handler.go         # SPA fallback & HTTP 206 PMTiles range server
+│   │   ├── image_handler.go          # FY-2G BMP->PNG satellite image endpoint
+│   │   ├── profile_handler.go        # Streaming NDJSON time-height profile endpoint
+│   │   ├── lineheight_handler.go     # Streaming NDJSON line-height transect endpoint
+│   │   ├── hovmoller_handler.go      # Streaming NDJSON time-line Hovmöller endpoint
+│   │   ├── prefetch_handler.go       # Bounded worker pool backend disk-cache warmer
+│   │   ├── plugin_handler.go         # Plugin discovery, static asset serving & scoped HTTP proxy
+│   │   ├── user_config_handler.go    # Per-user config profile API (/api/users, X-Micaps-User)
+│   │   ├── gzip_middleware.go        # Opt-in (-gzip) pooled gzip HTTP compression middleware
+│   │   └── static_handler.go         # SPA fallback, /api/config, /api/colormaps & PMTiles range server
+│   ├── plugins/                      # User JS/HTML/CSS plugins (local-point-grid-demo, lyqx-rain-service)
+│   ├── filecache/                    # Disk-backed LRU+TTL blob cache (th-cache/)
 │   ├── mock/
 │   │   └── mock_generator.go         # Synthetic NWP grid & station observation generator
 │   ├── model/
@@ -190,7 +211,8 @@ micaps-web/
 │   ├── index.html                    # Workstation HTML shell (mounts Svelte 5 App directly)
 │   ├── package.json                  # Dependencies (Svelte 5, Vite, MapLibre), build scripts & test runner
 │   ├── vite.config.js                # Vite build config with @sveltejs/vite-plugin-svelte
-│   ├── config.json                   # Runtime-editable meteorological configuration (presets, colormaps & derived layers)
+│   ├── config.json                   # Runtime-editable meteorological presets & renderProfiles
+│   ├── colormaps.json                # Standalone meteorological colormap definitions (merged at load)
 │   ├── map/
 │   │   └── map-china.pmtiles         # Offline China vector tiles (borders & provinces)
 │   ├── palettes/                     # CMA standard colormaps & color tables (served directly, not bundled)
@@ -210,12 +232,16 @@ micaps-web/
 │   │   │   ├── LayersPanel.svelte    # Per-window layer manager with drag/toggle/action controls
 │   │   │   ├── LayerRow.svelte       # Individual layer row, opacity slider, palette picker, filters
 │   │   │   ├── StationFilter.svelte  # Focus-stable interactive station value and quality filter
-│   │   │   ├── TimeSlider.svelte     # Timeline stepper, init-time chips & playback controls
+│   │   │   ├── StatusBar.svelte      # Server health, NWP Init/Valid, cursor probe, Auto-Refresh & Load Mode toggles
+│   │   │   ├── TimeSlider.svelte     # Timeline stepper, init-time chips, loop range & playback controls
+│   │   │   ├── timeline/             # ObsTimeScrubber (gap-compressed high-cadence slider) & MultiTrackTimeline
+│   │   │   ├── PluginPanelHost.svelte # Shadow DOM plugin UI host
+│   │   │   ├── PluginManagerModal.svelte # Plugin discovery, toggle & reload modal
 │   │   │   ├── Legend.svelte         # Dynamic per-window colormap legend
 │   │   │   ├── Tooltip.svelte        # Clamped meteorological value tooltip
 │   │   │   ├── Toast.svelte          # Reactive notification toast
 │   │   │   ├── FullscreenButton.svelte # Fullscreen toggle button
-│   │   │   └── ConfigEditor.svelte   # Interactive config schema editor & preset manager
+│   │   │   └── ConfigEditor.svelte   # Foldable JSON config editor & preset/profile manager
 │   │   ├── actions/                  # Svelte actions (use:clickOutside, use:mapViewport)
 │   │   │   ├── clickOutside.js       # Drawer outside-click detection action
 │   │   │   └── mapViewport.js        # MapLibre GL instance lifecycle action
@@ -236,9 +262,10 @@ micaps-web/
 │   │   │   ├── station/              # Surface & upper-air station plots and WMO/CMA symbology
 │   │   │   └── dtd/                  # Dew-point depression (DTD) analysis & moisture contours
 │   │   ├── map/                      # MapLibre GL setup, PMTiles protocol, graticule lines
-│   │   ├── services/                 # Intelligent background data prefetch engine (Left/Right/Up/Down)
-│   │   └── utils/                    # CMA palettes, weather symbols, griddata-js adapter
-│   └── test/                         # Meteorological Unit Test Suite (525 bun tests across 75 files)
+│   │   ├── plugins/                  # Plugin registry, lifecycle host, Shadow DOM mount & layer adapter
+│   │   ├── services/                 # Preset/weather loaders, prefetch engine & 1m silent auto-refresh service
+│   │   └── utils/                    # CMA palettes, weather symbols, title templates, griddata-js adapter
+│   └── test/                         # Meteorological Unit Test Suite (1,600 bun tests across 160 files)
 │       ├── stores/plain-core.test.js # Unit tests for plain-core UI, tabs, timeline, legend stores
 │       ├── tlogp/                    # T-lnP thermodynamics, parcel ascent & aspect-ratio resize tests
 │       ├── timeheight/               # Time-height loading, canvas math, sampling, resize & integration tests
@@ -277,7 +304,7 @@ The application uses a unified Go server architecture. A separate frontend devel
 
 ### 3.1. Frontend Build (Client)
 
-The frontend uses **Svelte 5** with fine-grained reactivity runes (`$state`, `$derived`, `$effect`, actions) and scoped styles. Pure logic is separated into plain `.js` core stores (`tabsCore.js`, `layersCore.js`, `timelineCore.js`, `uiCore.js`, `formState.js`), wrapped by thin `.svelte.js` rune shells. This ensures all 525 meteorological unit tests execute cleanly under `bun test` without requiring runtime compiler transpilation.
+The frontend uses **Svelte 5** with fine-grained reactivity runes (`$state`, `$derived`, `$effect`, actions) and scoped styles. Pure logic is separated into plain `.js` core stores (`tabsCore.js`, `layersCore.js`, `timelineCore.js`, `uiCore.js`, `formState.js`), wrapped by thin `.svelte.js` rune shells. This ensures all 1,600 meteorological unit tests execute cleanly under `bun test` without requiring runtime compiler transpilation.
 
 The frontend is compiled using Vite with `@sveltejs/vite-plugin-svelte` into `client/dist`.
 
@@ -303,17 +330,21 @@ bun run build
 ```bash
 cd server
 
-# Run Go package unit tests
-go test ./...
+# Run Go package unit tests (offline-safe; skips live Cassandra dial tests)
+go test ./config ./db ./filecache ./parser
+go test ./handler -run 'TestGzip|TestPlugin|TestStatic|TestUserConfig'
 
 # Build Linux binary
-go build -o micaps-server cmd/main.go
+go build -o micaps-server ./cmd
 
 # Cross-compile Windows 10/11 x86-64 binary
-GOOS=windows GOARCH=amd64 go build -o micaps-server.exe cmd/main.go
+GOOS=windows GOARCH=amd64 go build -o micaps-server.exe ./cmd
 
-# Run server (automatically serves client/dist, client/config.json, client/palettes, and client/map)
+# Run server (automatically serves client/dist, client/config.json, client/palettes, client/map, and server/plugins)
 ./micaps-server -mock
+
+# Enable opt-in HTTP gzip compression for remote/WAN links (default: off)
+./micaps-server -mock -gzip
 ```
 
 ---
@@ -365,18 +396,35 @@ Composite presets and named colormaps are loaded from `client/config.json` at st
 
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
-| `/api/status` | `GET` | Health check, uptime, and database connection status. |
-| `/api/config` | `GET`, `POST` | Read or save runtime `client/config.json` preset configurations. |
+| `/api/status` | `GET` | Health check, mock flag, and active Cassandra host/port status. |
+| `/api/config` | `GET`, `POST` | Read or save runtime `client/config.json` (or per-user profile when `X-Micaps-User` is set). |
+| `/api/config/reset` | `POST` | Reset a user profile back to the global `client/config.json` defaults. |
+| `/api/colormaps` | `GET`, `POST` | Read or save standalone `client/colormaps.json` palette stops. |
+| `/api/users` | `GET`, `POST`, `DELETE` | List, create, or remove per-user configuration profiles under `-users-dir`. |
 | `/config.json` | `GET` | SPA handler direct route serving runtime `client/config.json`. |
 | `/palettes/*` | `GET` | Dynamic static file route serving CMA color palettes directly from `client/palettes/`. |
 | `/map-china.pmtiles` | `GET` | HTTP 206 range-request endpoint serving offline China vector basemap tiles from `client/map/map-china.pmtiles`. |
 | `/api/catalog/models` | `GET` | Returns 4-tier model hierarchy (Global NWP, Regional, Guidance, Observations). |
-| `/api/catalog/tree` | `GET` | Returns directory file tree for a given data path. |
+| `/api/catalog/tree` | `GET` | Returns directory file tree for a given data path (supports `?date=YYYY-MM-DD` History Mode cutoff and `?level=`). |
 | `/api/catalog/levels` | `GET` | Returns isobaric pressure levels (`1000`, `850`, `500`, `200` hPa). |
 | `/api/catalog/latest` | `GET` | Returns the latest available forecast cycle for a path. |
-| `/api/data/grid` | `GET` | Returns decoded NWP grid GeoJSON with 2D scalar/vector arrays. |
+| `/api/data/grid` | `GET` | Returns decoded NWP/satellite/radar grid JSON with 2D scalar/vector arrays. |
 | `/api/data/grid/binary` | `GET` | Streams raw Little-Endian `Float32Array` bytes for zero-copy Canvas/WebGL raster rendering. |
+| `/api/derived/*` | `GET` | Virtual derived grid/station product endpoints (thickness, kinematics, surface/sounding analyses). |
 | `/api/data/station` | `GET` | Returns WMO/CMA synoptic station observations as GeoJSON Point `FeatureCollection`. |
+| `/api/data/tlogp` | `GET` | Returns vertical sounding profile JSON for a station for Skew-T T-lnP rendering. |
+| `/api/data/windprofiler` | `GET` | Returns wind profiler vertical time-series data (`ROBS`/`RAD`). |
+| `/api/data/image` | `GET` | Decodes satellite BMP (e.g., FY-2G Dust RGB) to PNG binary stream or JSON bounds metadata. |
+| `/api/data/timeheight/profile` | `GET` | Streaming `application/x-ndjson` vertical time–height matrix (1000–200 hPa). |
+| `/api/data/lineheight/profile` | `GET` | Streaming `application/x-ndjson` A→B vertical line–height cross-section. |
+| `/api/data/hovmoller/profile` | `GET` | Streaming `application/x-ndjson` A→B time–line Hovmöller transect. |
+| `/api/prefetch` | `POST` | Fire-and-forget (`202 Accepted`) backend disk-cache warmer for adjacent scans/channels. |
+| `/api/plugins` | `GET` | Lists discovered plugins under `server/plugins/` with manifests and enabled states. |
+| `/api/plugins/reload` | `POST` | Rescans `server/plugins/` on disk without restarting the server. |
+| `/api/plugins/{id}/*` | `GET`, `POST` | Plugin toggle (`POST .../toggle`) and manifest-allowlisted HTTP proxy (`.../proxy`). |
+| `/plugins/{id}/*` | `GET` | Serves jailed static JS/HTML/CSS/data assets for an enabled plugin. |
+
+> **Compression**: All compressible JSON, binary grid, and static responses support opt-in `Content-Encoding: gzip` when the server is launched with `-gzip` (disabled by default; see [Section 17.6](#176-opt-in-server-http-gzip-compression--gzip)).
 
 ---
 
@@ -1960,3 +2008,45 @@ The CMA AWX format is China Meteorological Administration's standard binary form
 - `client/colormaps.json` holds all colormaps; `config.json` no longer has a `colormaps` key. The client merges them at load time and `savePresetConfig` writes colormaps via `POST /api/colormaps`.
 - `config.json` has a top-level `renderProfiles` map. A layer with `renderRef: "<name>"` inherits that profile and its `render` only lists overrides. The client expands profiles on load (`client/src/config/renderProfiles.js`) and re-compacts on save.
 - After regenerating presets (`scripts/gen-presets.mjs`), run `npm run compact:config` to re-extract colormaps and shared render profiles (idempotent).
+
+---
+
+## 17. Workstation Evolution (v1.12 – v1.13.4+)
+
+### 17.1. Replace / Overlay Load Mode & Dataset Group Focus Ownership
+- **Load Mode Toggle (`#btn-toggle-load-mode`)**: Placed before `#btn-toggle-layers` in `.status-bar-right` (`StatusBar.svelte`), switching `app.overlayMode` between **Replace** (default) and **Overlay** (`mergePresetGroups` / `applyOverlayPresetToWindow` in `client/src/lib/services/appWorkflow.js`).
+- **Dataset Grouping & Focus Ownership**: All layers originating from a preset (including auto- and user-derived contours sharing its `sampleTimes` tick bar) are grouped into `datasetGroups` in `LayersPanel.svelte`. Clicking/focusing a dataset group assigns it ownership of the timeline, NavBar level/model selectors, and `↑`/`↓` level shortcuts while snapshotting the outgoing group's state (`snapshotFocusedGroupState` / `setFocusedDatasetGroup`).
+- **Multi-Cadence Hold & 24h Hold Cap**: Background overlaid observation layers hold their most recent scan at or before the focused cursor (`policy: "hold"`) without errors when cadences differ (e.g., 3h Surface overlaid with 15m FY-4B Cloud). If the time delta exceeds `MAX_OVERLAY_HOLD_AGE_MINUTES = 1440` (24h, e.g., archive gaps), the stale visual is cleared and marked `status: "missing"` (`⊘ No Data`), restoring automatically when scrubbed back within 24h (`weatherLoader.js`, `presetLoader.js`).
+- **Overlay Obs → NWP Transitions & Mode-Tagged Loop Ranges**: Overlaying an NWP preset onto an observation window transfers focus to NWP (`win.isObservation = false`, `tl.currentMode = "nwp"`), initializes forecast cycles/lead periods, and clears stale cross-mode `loopRange`. `TimeSlider.svelte` tags `loopRange.mode` (`"obs"` | `"nwp"`), and `stepWindowTimeline()` ignores cross-mode or degenerate (<2 valid steps) loop ranges while respecting `disabledPeriods` (e.g., Rain12 `[0, 6]`).
+- **Reload Ownership & Step Preservation**: `btn-reload-preset` (`↻`) passes `{ isReload: true, preserveStep: true }`; on overlay reload, `presetLoader.js` executes the focused dataset group's batch first so it preserves its timeline ownership and `stepLength` before background layers resolve against the refreshed cursor.
+
+### 17.2. High-Cadence Observation Time Scrubber & Gap Compression
+- **`ObsTimeScrubber.svelte`**: Automatically activates for sub-hourly steps (`< 1h`, e.g., FY-4B 15m, SWAN 6m) or `> 10` chips, offering `3h`, `6h`, `24h`, and `All` range windows while keeping chip mode toggleable.
+- **Gap-Compressed `All` Track (`computeScrubberTimelineMeta` in `timelineMath.js`)**: When `All` spans a multi-day archive gap (`dt > max(24h, 24 × medianDt)` and `> 20%` of total span), the empty void is compressed to ~6% of track width with a visible `.obs-gap-break` marker so recent continuous scans retain ~94% of interactive slider precision.
+
+### 17.3. 1-Minute Silent Auto-Refresh & Streamlined Status Bar
+- **Auto-Refresh Service (`client/src/services/autoRefreshService.js`)**: Polls every `60_000 ms` (`AUTO_REFRESH_INTERVAL_MS`) when `#btn-toggle-auto-refresh` (`.status-bar-center`, persisted to `localStorage` under `micaps-auto-refresh`, default `false`) is enabled.
+  - Automatically pauses during playback (`playback.isPlaying || app.isPlaying`), in History Mode (`app.historyMode`), or when `document.hidden` is true, showing an amber `PAUSED` badge in `StatusBar.svelte`.
+  - **Latest-Scan Gate (`isWindowAtLatestScan`)**: Never yanks the user forward if they have scrubbed earlier in observation history or selected an older NWP init cycle.
+  - **Silent Change-Only Reload**: Queries the catalog with `bypassCache: true` (respecting FY-4B channel prefix and active `stepLength`) and performs a zero-redraw no-op if unchanged. When a strictly newer scan or NWP init cycle arrives, triggers a silent reload with `{ isReload: true, preserveStep: true, preserveVisibility: true, silent: true }` so `clearAllWeatherLayersFromMap(..., { resetVisibility: false })` preserves eye-hidden layers, derived contour visibility (`derivedContourSnapshots`), image opacity, colors, palettes, `plotScale`, and `stepLength`.
+- **Streamlined `.status-bar-center` (`StatusBar.svelte`)**: Removed duplicate lead-time, observation-time, mode-badge, and `(Step: ...)` labels already rendered in `#sl-timeslider`. `.timeline-info` displays only the **Init** cycle selector (`#sl-select-forecast-cycle`) and **Valid** timestamp (`#sl-time-valid-label`) in NWP mode (plus the History badge when History Mode is active), and hides cleanly in Observation mode.
+
+### 17.4. User Plugin Subsystem (`server/plugins/` & Shadow DOM Host)
+- **Server Discovery & Scoped Proxy (`server/handler/plugin_handler.go`)**: Scans `server/plugins/<id>/plugin.json` at startup and on `POST /api/plugins/reload`, serves jailed static assets under `/plugins/<id>/*`, and proxies outbound HTTP calls via `/api/plugins/<id>/proxy` against `permissions.network` allowlists (allowing explicitly declared loopback/RFC1918 LAN hosts by default via `-plugin-allow-local=true`, controllable via `-plugin-proxy=allowlist|open|disabled`).
+- **Client Runtime (`client/src/plugins/`)**: `pluginRegistry.svelte.js`, `pluginHost.js`, `pluginLayerAdapter.js`, `PluginPanelHost.svelte` (Shadow DOM isolation), and `PluginManagerModal.svelte` (accessible from the `☰` menu; plugin datasets appear in the Preset Menu under **Plugins**).
+- **Bundled Plugins**:
+  - `server/plugins/local-point-grid-demo/`: Starter point-list & grid-data plugin template.
+  - `server/plugins/lyqx-rain-service/`: Luoyang AWS query plugin supporting rain, wind, temperature, and custom area queries inside the client workstation panel.
+
+### 17.5. Multi-User Config Profiles, Title Templates & Station Plot Scale
+- **Multi-User Profiles (`server/handler/user_config_handler.go`)**: Per-user `config.json` overrides under `-users-dir` keyed by `X-Micaps-User`, paired with a foldable JSON editor in `ConfigEditor.svelte`.
+- **Menu Title Templates**: Preset names support `{model-name: ECMWF_HR}` and `{level: 500}` placeholders resolved dynamically across single-window, overlay, and Split-by-Model views so swapped models display clean titles (e.g., `BEIJING_MR Rain12` rather than conflicting suffixes).
+- **Parallel Split-Model Stepping & Missing-Lead `No Data`**: Split-by-Model windows fetch in parallel (`App.svelte`), and Split-by-Model / Split-by-Step windows blank cleanly with a per-window `No Data` badge (`WindowPanel.svelte`) when a forecast lead is absent rather than retaining a stale lead.
+- **Station Readability & Live Plot Scale**: Upgraded station font zoom scaling (`0.96 / 1.05 / 1.18`), sleeker metric wind barbs (`32px` shaft, `1.7px` stroke, dot anchor when sky cover is off), light-theme barb contrast, and a live **Plot Scale** (`0.70×–1.60×`) slider in `LayerRow.svelte`.
+
+### 17.6. Opt-In Server HTTP Gzip Compression (`-gzip`)
+- **CLI & Env Control**: Disabled by default (`-gzip=false`, `ENABLE_GZIP=false`) to keep LAN deployments zero-overhead; enabled via `-gzip` for WAN/tunnel deployments.
+- **Implementation (`server/handler/gzip_middleware.go`)**: Wraps the HTTP mux with a `sync.Pool` of `gzip.BestSpeed` writers, compressing JSON/GeoJSON, Float32 binary grids, and static JS/CSS bundles (e.g., `/api/config` ~8.6× smaller) while automatically bypassing `Range` requests, `.pmtiles`, `/api/data/image`, NDJSON profile streams, `204`/`304`, `q=0`, and pre-encoded responses.
+
+### 17.7. Lightweight E2E Verification (`scripts/runner_tinybrowser.mjs`)
+- Added a low-memory (~30 MB RAM) CDP smoke runner powered by `tinybrowser` that verifies document load, navbar/submenu geometry (no nested `backdrop-filter` clipping), StatusBar toggle ordering, preset loading, title template resolution, theme contrast (Dark/Light/Brutalism), and zero uncaught JS exceptions locally alongside the 1,600-test Bun unit suite and Go server tests.
