@@ -975,7 +975,7 @@
           }
           w.activeGroup = groupCopy;
           if (!shouldSkipMapReload) {
-            await loadPresetGroup(map, groupCopy, w.period, w.level, w, false, loadSeq).catch((e) =>
+            await loadPresetGroup(map, groupCopy, w.period, w.level, w, false, loadSeq, { strictPeriod: true }).catch((e) =>
               console.error("[AutoAlloc] model failed:", e)
             );
           }
@@ -1024,12 +1024,13 @@
                 path: l.path,
                 colormap: l.colormap,
                 visible: l.visible !== false,
+                strictPeriod: true,
               }, w, false, loadSeq);
             }
           }
         } else if (w.element) {
           clearAllWeatherLayersFromMap(map, w);
-          await loadWeatherField(map, w.model, w.element, w.level, w.period, null, w, false, loadSeq);
+          await loadWeatherField(map, w.model, w.element, w.level, w.period, { strictPeriod: true }, w, false, loadSeq);
         }
       } else if (mode === "step") {
         const tl = getOrCreateTimeline(w.id);
@@ -1076,7 +1077,7 @@
             w._nwpTimeline = { ...(baseWin?._nwpTimeline || {}), ...w._nwpTimeline, stepLength: w.stepLength, cycle: w.forecastCycle };
           }
           if (w.activeGroup && !shouldSkipMapReload) {
-            await loadPresetGroup(map, w.activeGroup, w.period, w.level, w, false, loadSeq).catch((e) =>
+            await loadPresetGroup(map, w.activeGroup, w.period, w.level, w, false, loadSeq, { strictPeriod: true }).catch((e) =>
               console.error("[AutoAlloc] step failed:", e)
             );
           }
@@ -1586,7 +1587,7 @@
         updateWindowTitle(win);
         const map = getMapInstance(win.id);
         if (map && win.activeGroup) {
-          await loadPresetGroup(map, win.activeGroup, win.period, win.level, win, true, loadSeq);
+          await loadPresetGroup(map, win.activeGroup, win.period, win.level, win, true, loadSeq, { strictPeriod: true });
         }
         syncLayersState(win.id);
         syncLegendState(win.id);
@@ -1888,7 +1889,17 @@
           }
         }
         if (map && win.activeGroup) {
-          await loadPresetGroup(map, win.activeGroup, win.period, win.level, win, true, loadSeq);
+          const isStrictSplit = activeTab?.autoAllocation === "model" || activeTab?.autoAllocation === "step";
+          await loadPresetGroup(
+            map,
+            win.activeGroup,
+            win.period,
+            win.level,
+            win,
+            true,
+            loadSeq,
+            isStrictSplit ? { strictPeriod: true } : undefined
+          );
         }
       }
       updateWindowTitle(win);

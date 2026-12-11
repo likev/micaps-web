@@ -1,9 +1,11 @@
 // weatherLoader.js - Loads and renders NWP forecast weather fields and derived wind kinematics
+import * as tabWindowManager from "../ui/tabWindowManager.js";
 import { getActiveWindow, updateWindowTitle } from "../ui/tabWindowManager.js";
 import { getLayerById, addOrUpdateLayer, syncLayerControlForWindow } from "../ui/layerControl.js";
+import * as contourLayerModule from "../layers/contourLayer.js";
 import { renderContourLayers, setLayerIsobandVisibility, setLayerIsolineVisibility } from "../layers/contourLayer.js";
 import { flushContourSource } from "../layers/contour/contourMapSync.js";
-import { renderBinaryRaster, renderGridRaster } from "../layers/rasterLayer.js";
+import { renderBinaryRaster, renderGridRaster, removeRasterLayer } from "../layers/rasterLayer.js";
 import { renderWindStreamlines, stopWindAnimation, renderGridWindBarbs, removeGridWindBarbs } from "../layers/windLayer.js";
 import { fetchGridData, fetchGridBinaryStream, fetchTree } from "../api/catalogApi.js";
 import { getObsTreeLimit, estimateCadenceMinutes } from "../ui/timeline/timelineMath.js";
@@ -37,6 +39,57 @@ export function resolveLineColor({ customOptions = null, existingLayer = null, s
     defaultLineColor,
   ];
   return values.find((value) => typeof value === "string" && value.trim()) || defaultLineColor;
+}
+
+function getTabAutoAllocationForWindow(win) {
+  if (!win) return null;
+  if (win.autoAllocation) return win.autoAllocation;
+  if (win.allocMode) return win.allocMode;
+  const tabs = tabWindowManager.tabsState?.tabs;
+  if (Array.isArray(tabs)) {
+    for (const tab of tabs) {
+      if (Array.isArray(tab?.windows) && tab.windows.some((w) => w === win || (win.id && w?.id === win.id))) {
+        return tab.autoAllocation || null;
+      }
+    }
+  }
+  const activeTab = tabWindowManager.getActiveTab?.();
+  if (activeTab && Array.isArray(activeTab.windows) && activeTab.windows.some((w) => w === win || (win.id && w?.id === win.id))) {
+    return activeTab.autoAllocation || null;
+  }
+  return null;
+}
+
+function clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod) {
+  if (map) {
+    try {
+      flushContourSource(map, layerId);
+      setLayerIsobandVisibility(map, layerId, false);
+      setLayerIsolineVisibility(map, layerId, false);
+      contourLayerModule.setLayerIsolineLabelVisibility?.(map, layerId, false);
+      removeRasterLayer(map, layerId);
+      if (isWind) {
+        stopWindAnimation(map);
+        removeGridWindBarbs(map);
+      }
+    } catch (e) {
+      console.warn(`[weatherLoader] Failed to clear missing field visuals for ${layerId}:`, e);
+    }
+  }
+  contourReRenderModule.disarmContourReRender?.(map, layerId, win);
+  removeLegend(layerId || element, win);
+  if (isWind && win) {
+    win.windGridData = null;
+  }
+  if (existingLayer) {
+    existingLayer.gridData = null;
+    existingLayer.file = null;
+    existingLayer.period = effectivePeriod;
+    existingLayer.status = "missing";
+  }
+  if (win && getActiveWindow() === win) {
+    syncLayerControlForWindow(win);
+  }
 }
 
 export async function loadWeatherField(map, model, element, level, period, customOptions = null, win = null, isTimeStep = false, expectedSeq = null) {
@@ -254,6 +307,14 @@ export async function loadWeatherField(map, model, element, level, period, custo
   const isObsMode = explicitObsFlag === false
     ? isKnownObsModel
     : (isObservationProduct || Boolean(win?.isObservation || (!win?.forecastCycle && win?.obsTime)));
+  const tabAllocMode = getTabAutoAllocationForWindow(win);
+  const isStrictSplitPeriod = Boolean(
+    !isObsMode && (
+      customOptions?.strictPeriod ||
+      tabAllocMode === "model" ||
+      tabAllocMode === "step"
+    )
+  );
   const isLive = win?.timelineMode === "live";
   const policy = (customOptions?.policy || customOptions?.config?.policy || (isObsMode ? "hold" : "nearest")).toLowerCase();
   const hasPolicy = Boolean(customOptions?.policy || customOptions?.config?.policy);
@@ -306,7 +367,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
     }
   } else if (isObsMode && candidateFiles.length === 0 && isOverlayGroup && existingLayer?.file) {
     file = existingLayer.file;
-  } else if (candidateFiles.length > 0 && (hasPolicy || hasOffset || isObsMode)) {
+  } else if (candidateFiles.length > 0 && (hasPolicy || hasOffset || isObsMode) && !(isStrictSplitPeriod && !hasOffset)) {
     const layerMetaForResolve = {
       id: layerId,
       model,
@@ -337,7 +398,21 @@ export async function loadWeatherField(map, model, element, level, period, custo
     }
     file = `${cycle}.${String(effectivePeriod).padStart(3, "0")}`;
 
-    if (candidateFiles.length > 0 && !candidateFiles.includes(file)) {
+    if (isStrictSplitPeriod && !hasOffset) {
+      const targetSuffix = `.${String(effectivePeriod).padStart(3, "0")}`;
+      const exactCandidate = candidateFiles.find((cf) => cf === file || cf.endsWith(targetSuffix));
+      if (exactCandidate) {
+        file = exactCandidate;
+      } else if (candidateFiles.length > 0) {
+        // In split-model / split-step contrast, never keep stale data from a previous
+        // lead time (e.g. 72h) when this model has no data at the requested period (e.g. 84h).
+        if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
+          return;
+        }
+        clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod);
+        return;
+      }
+    } else if (candidateFiles.length > 0 && !candidateFiles.includes(file)) {
       if (policy === "latest-at" || policy === "hold") {
         let bestFile = null;
         let bestLead = -1;
@@ -536,7 +611,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
       const cacheKey = hasLevel ? `${model}/WIND/${level}/${file}` : `${model}/WIND/${file}`;
       let windData = getCachedWindGrid(win, cacheKey);
       if (!windData) {
-        if (win?.windGridData && (win.level === level || !level) && win.windGridData.u && win.windGridData.v) {
+        if (!isStrictSplitPeriod && win?.windGridData && (win.level === level || !level) && win.windGridData.u && win.windGridData.v) {
           windData = win.windGridData;
         } else {
           windData = await fetchGridData(dataPath, file);
@@ -823,6 +898,14 @@ export async function loadWeatherField(map, model, element, level, period, custo
       schedulePrefetch(win, 150, prefetchOpts);
     }
   } catch (err) {
+    if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
+      return;
+    }
+    if (isStrictSplitPeriod) {
+      console.info(`[weatherLoader] No data for ${model} ${element} at +${effectivePeriod}h (${path}/${file}); clearing stale visuals.`);
+      clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod);
+      return;
+    }
     if (isOverlayGroup && isTimeStep && existingLayer?.gridData) {
       console.warn(`[weatherLoader] Keeping previous data for overlaid layer ${layerId} (${existingLayer.file}); fetch failed for ${path}/${file}:`, err?.message || err);
       return;

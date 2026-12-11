@@ -126,6 +126,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   }
   const isOverlayAdd = Boolean(options?.overlay);
   const isLevelChange = Boolean(options?.isLevelChange);
+  const strictPeriod = Boolean(options?.strictPeriod);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
     try {
@@ -617,6 +618,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isOverlay: isOverlayGroup,
           isOverlayAdd,
           isLevelChange,
+          strictPeriod,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
           colormap: resolveColormap(group, render, targetLevel),
