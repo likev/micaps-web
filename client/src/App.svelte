@@ -1267,8 +1267,8 @@
     }
   }
 
-  async function handleLoadData(group, overrideLevel = null, targetWin = activeWin) {
-    const win = targetWin;
+  async function handleLoadData(group, overrideLevel = null, targetWin = activeWin, loadDataOpts = null) {
+    const win = targetWin || activeWin;
     if (!win || !group) {
       console.warn("[App] Load Data skipped: missing window or group");
       return;
@@ -1293,11 +1293,19 @@
     win._forecastRefreshSeq = (win._forecastRefreshSeq || 0) + 1;
     const previousGroupId = win.activeGroup?.id;
     const prevFocusedId = win.activeGroup?.focusedGroupId || win.focusedGroupId || previousGroupId;
+    const existingTl = timelinesByWindow[win.id] || null;
+    const previousStepLength = win.stepLength ?? existingTl?.currentStepLength ?? null;
     const existingWinLayers = getLayersForWindow(win.id) || [];
     const hasExistingWeather = existingWinLayers.some(
       (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles")
     );
     const isReloadSameMerged = Boolean(win.activeGroup && group === win.activeGroup);
+    const preserveStep = Boolean(
+      loadDataOpts?.preserveStep ||
+      loadDataOpts?.isReload ||
+      isReloadSameMerged ||
+      (previousGroupId && previousGroupId === group.id)
+    );
     const isOverlayLoad = Boolean(
       app.overlayMode &&
       hasExistingWeather &&
@@ -1354,15 +1362,28 @@
         // Coerce BEFORE the loader syncs so its 08:00/20:00 filter and latest
         // target use a valid step (a stale 3h carried from surface would admit
         // 02:00/14:00 soundings and desync map vs chips).
-        const isUpperLoad =
-          /upper|tlogp/i.test(groupCopy.id || "") ||
-          (Array.isArray(groupCopy.layers) && groupCopy.layers.some((l) =>
-            l?.model === "UPPER_AIR" || String(l?.path || "").includes("TLOGP") || l?.element === "TLOGP"));
+        const focusedGroupForStep = getFocusedDatasetGroup(win) || groupCopy;
+        const isUpperLoad = Boolean(
+          !isSatelliteGroup(focusedGroupForStep) &&
+          !isRadarOrHighCadenceGroup(focusedGroupForStep) &&
+          (
+            focusedGroupForStep?.model === "UPPER_AIR" ||
+            /upper|tlogp/i.test(focusedGroupForStep?.id || "") ||
+            (!groupCopy.isOverlay && Array.isArray(groupCopy.layers) && groupCopy.layers.some((l) =>
+              l?.model === "UPPER_AIR" || String(l?.path || "").includes("TLOGP") || l?.element === "TLOGP"))
+          )
+        );
         const defaultStep = isUpperLoad ? 12 : 3;
-        const validSteps = getObsStepOptions({ isUpper: isUpperLoad, isSatellite: isSatelliteGroup(groupCopy) });
-        let coercedStep = parseFloat(win.stepLength);
+        const obsStepPath = focusedGroupForStep?.path || focusedGroupForStep?.id || groupCopy.path || groupCopy.id || "";
+        const validSteps = getObsStepOptions({
+          isUpper: isUpperLoad,
+          isSatellite: isSatelliteGroup(focusedGroupForStep),
+          isHighCadence: isRadarOrHighCadenceGroup(focusedGroupForStep),
+          path: obsStepPath,
+        });
+        let coercedStep = parseFloat(previousStepLength ?? win.stepLength);
         if (!validSteps.includes(coercedStep)) coercedStep = defaultStep;
-        if (previousGroupId !== groupCopy.id) coercedStep = defaultStep;
+        if (!preserveStep && previousGroupId !== groupCopy.id) coercedStep = defaultStep;
         win.stepLength = coercedStep;
         const tl = getOrCreateTimeline(win.id);
         tl.currentMode = "obs";
@@ -1380,8 +1401,8 @@
       tl.currentInitCycle = cycles[0];
       // v1.1.0 setTimelineMode(nwp): init step + rebuild periods from it so
       // the step select and chips always have coherent init values.
-      let nwpStep = parseInt(win.stepLength, 10);
-      if (![1, 3, 6, 12, 24].includes(nwpStep) || previousGroupId !== groupCopy.id) nwpStep = 6;
+      let nwpStep = parseInt(previousStepLength ?? win.stepLength, 10);
+      if (![1, 3, 6, 12, 24].includes(nwpStep) || (!preserveStep && previousGroupId !== groupCopy.id)) nwpStep = 6;
       win.stepLength = nwpStep;
       tl.currentStepLength = nwpStep;
       tl.discretePeriods = getPeriodsForStep(nwpStep);
@@ -1409,7 +1430,9 @@
 
     try {
       const targetLevel = groupCopy.hasLevel === false ? null : (overrideLevel ?? win.level ?? groupCopy.defaultLevel);
-      const loadOpts = isOverlayLoad ? { overlay: true, overlayLayers: addedOverlayLayers } : {};
+      const loadOpts = isOverlayLoad
+        ? { overlay: true, overlayLayers: addedOverlayLayers }
+        : (preserveStep ? { preserveStep: true } : {});
       await loadPresetGroup(map, groupCopy, win.period, targetLevel, win, false, loadSeq, loadOpts);
     } catch (err) {
       console.error("[App] Load Data failed:", err);
@@ -1435,10 +1458,13 @@
           isHighCadence: isRadarOrHighCadenceGroup(focusedAfterLoad),
           path: t.path || focusedAfterLoad?.path || focusedAfterLoad?.id || "",
         });
-        let step = focusSwitchedOnOverlay ? parseFloat(t.stepLength) : parseFloat(win.stepLength);
+        let step = focusSwitchedOnOverlay
+          ? parseFloat(t.stepLength)
+          : parseFloat(preserveStep ? (previousStepLength ?? win.stepLength) : win.stepLength);
+        if (!validSteps.includes(step)) step = parseFloat(win.stepLength);
         if (!validSteps.includes(step)) step = parseFloat(t.stepLength);
         if (!validSteps.includes(step)) step = defaultStep;
-        if (!isOverlayLoad && previousGroupId !== groupCopy.id) step = defaultStep;
+        if (!isOverlayLoad && !preserveStep && previousGroupId !== groupCopy.id) step = defaultStep;
         win.stepLength = step;
         tl.currentStepLength = step;
         if (win._obsTimeline) win._obsTimeline.stepLength = step;
@@ -1475,12 +1501,16 @@
           const srcLayer = matchedPreset || matchedLive;
           if (srcLayer) {
             const isUpper = Boolean(desc.model === "UPPER_AIR" || /upper|tlogp/i.test(String(desc.id || srcLayer.path || "")));
+            const fallbackDescStep = isUpper ? 12 : (isSatelliteGroup(desc) ? 0.25 : (isRadarOrHighCadenceGroup(desc) ? 0.1 : 3));
+            const preservedDescStep = (preserveStep && desc.id === focusedAfterLoad?.id && win.stepLength)
+              ? parseFloat(win.stepLength)
+              : fallbackDescStep;
             desc.obsTimeline = {
               files: [...srcLayer.sampleTimes],
               file: srcLayer.file || srcLayer.sampleTimes[srcLayer.sampleTimes.length - 1] || null,
               path: srcLayer.path || desc.path || desc.id,
               isUpper,
-              stepLength: isUpper ? 12 : (isSatelliteGroup(desc) ? 0.25 : (isRadarOrHighCadenceGroup(desc) ? 0.1 : 3)),
+              stepLength: preservedDescStep || fallbackDescStep,
               winTitle: desc.name || win.title,
             };
           }

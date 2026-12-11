@@ -315,6 +315,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
       const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, syncTitle, win, {
         forceLatest: freshObsLoad,
         resetStep: overlayAdoptedFinerTimeline,
+        preserveStep: Boolean(customOptions?.preserveStep),
         matchByTimestamp: isOverlayAdd || isLevelChange,
         level: targetLevel,
       });

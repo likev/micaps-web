@@ -511,7 +511,7 @@
     if (!group) return;
     const targetLevel = activeWin?.level ?? app.level;
     if (onLoadData) {
-      onLoadData(group, targetLevel);
+      onLoadData(group, targetLevel, null, { isReload: true, preserveStep: true });
     }
     e?.currentTarget?.blur?.();
     document.getElementById("select-preset")?.blur?.();
@@ -541,7 +541,7 @@
 
 <header id="navbar" class="navbar">
   <div class="nav-brand">
-    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.11)">MICAPS-Web</a>
+    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.12)">MICAPS-Web</a>
     <span class="brand-badge">PRO</span>
   </div>
 

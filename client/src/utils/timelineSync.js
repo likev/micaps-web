@@ -282,7 +282,10 @@ export function matchCurrentObsFile(currentFile, files, allowTimestampMatch = fa
 
 export async function syncObservationTimeline(path, currentFile = null, winTitle = "", win = null, options = {}) {
   const forceLatest = options === true || Boolean(options?.forceLatest);
-  const resetStep = forceLatest || Boolean(options?.resetStep);
+  const preserveStep = Boolean(options?.preserveStep);
+  const resetStep = preserveStep
+    ? Boolean(options?.resetStep)
+    : (forceLatest || Boolean(options?.resetStep));
   const upperPath = String(path || "").toUpperCase();
   const isExplicitNonUpperPath =
     upperPath.includes("SATELLITE") ||

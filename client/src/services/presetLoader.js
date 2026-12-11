@@ -127,6 +127,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   const isOverlayAdd = Boolean(options?.overlay);
   const isLevelChange = Boolean(options?.isLevelChange);
   const strictPeriod = Boolean(options?.strictPeriod);
+  const preserveStep = Boolean(options?.preserveStep);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
     try {
@@ -408,6 +409,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           if (adoptUaTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
             file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
               forceLatest: freshObsLoad,
+              preserveStep,
               matchByTimestamp: isOverlayAdd,
             });
             if (win) {
@@ -517,6 +519,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           if (adoptSfcTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
             file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
               forceLatest: freshObsLoad,
+              preserveStep,
               matchByTimestamp: isOverlayAdd,
             });
             if (win) {
@@ -619,6 +622,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isOverlayAdd,
           isLevelChange,
           strictPeriod,
+          preserveStep,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
           colormap: resolveColormap(group, render, targetLevel),
@@ -684,6 +688,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), syncTitle, win, {
             forceLatest: freshObsLoad,
             resetStep: overlayAdoptedFiner,
+            preserveStep,
             matchByTimestamp: isOverlayAdd || isLevelChange,
           });
           if (win) {
@@ -797,7 +802,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           if (win) win.obsTime = file;
         }
         if (!file || freshObsLoad || !win?._obsTimeline || (!isTimeStep && group.isObservation && !win?.obsTime)) {
-          file = await syncObservationTimeline(tlogpPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, { forceLatest: freshObsLoad });
+          file = await syncObservationTimeline(tlogpPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, { forceLatest: freshObsLoad, preserveStep });
           if (win) {
             win.obsTime = file;
             updateWindowTitle(win);
@@ -859,6 +864,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         if (adoptEventTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
+            preserveStep,
             matchByTimestamp: isOverlayAdd,
           });
           if (win && file) {
@@ -907,6 +913,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         if (adoptProfTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
+            preserveStep,
             matchByTimestamp: isOverlayAdd,
           });
           if (win && file) {
@@ -953,6 +960,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         if (adoptImgTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
+            preserveStep,
             matchByTimestamp: isOverlayAdd,
           });
           if (win && file) {
