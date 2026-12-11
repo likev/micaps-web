@@ -34,8 +34,8 @@ func main() {
 	cfg := config.LoadConfig()
 
 	log.Printf("[MICAPS-Web] Starting server on port :%s", cfg.HTTPPort)
-	log.Printf("[MICAPS-Web] Target Cassandra: %s:%d (Tunnel=%t, Mock=%t)",
-		cfg.CassandraHost, cfg.CassandraPort, cfg.EnableTunnel, cfg.MockMode)
+	log.Printf("[MICAPS-Web] Target Cassandra: %s:%d (Tunnel=%t, Mock=%t, Gzip=%t)",
+		cfg.CassandraHost, cfg.CassandraPort, cfg.EnableTunnel, cfg.MockMode, cfg.EnableGzip)
 
 	var cqlClient *db.CQLClient
 	var err error
@@ -131,7 +131,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.HTTPPort,
-		Handler:      corsMiddleware(mux),
+		Handler:      corsMiddleware(handler.GzipMiddleware(cfg.EnableGzip, mux)),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

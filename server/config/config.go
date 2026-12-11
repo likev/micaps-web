@@ -34,6 +34,7 @@ type Config struct {
 	PluginsDir       string `json:"plugins_dir"`
 	PluginProxyMode  string `json:"plugin_proxy_mode"`
 	PluginAllowLocal bool   `json:"plugin_allow_local"`
+	EnableGzip       bool   `json:"enable_gzip"`
 }
 
 type xmlAddEntry struct {
@@ -288,6 +289,7 @@ func LoadConfig() *Config {
 		PluginsDir:       getEnv("PLUGINS_DIR", ""),
 		PluginProxyMode:  getEnv("PLUGIN_PROXY_MODE", "allowlist"),
 		PluginAllowLocal: getEnvBool("PLUGIN_ALLOW_LOCAL", true),
+		EnableGzip:       getEnvBool("ENABLE_GZIP", false),
 	}
 
 	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
@@ -307,6 +309,7 @@ func LoadConfig() *Config {
 	pluginsDirFlag := fs.String("plugins-dir", cfg.PluginsDir, "Path to user plugins directory (default: ./plugins or ./server/plugins)")
 	pluginProxyFlag := fs.String("plugin-proxy", cfg.PluginProxyMode, "Plugin HTTP proxy mode: allowlist (default), open, or disabled")
 	pluginAllowLocalFlag := fs.Bool("plugin-allow-local", cfg.PluginAllowLocal, "Allow plugin proxy requests to loopback/LAN targets declared in plugin.json (default: true)")
+	gzipFlag := fs.Bool("gzip", cfg.EnableGzip, "Enable HTTP gzip response compression for API and static assets (default: false)")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -349,6 +352,7 @@ func LoadConfig() *Config {
 		cfg.PluginProxyMode = "allowlist"
 	}
 	cfg.PluginAllowLocal = *pluginAllowLocalFlag
+	cfg.EnableGzip = *gzipFlag
 
 	// Validate HTTP port
 	portNum, err := strconv.Atoi(cfg.HTTPPort)
