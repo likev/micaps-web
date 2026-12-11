@@ -475,7 +475,7 @@
     position: absolute;
     top: 12px;
     right: 12px;
-    width: 330px;
+    width: 356px;
     max-width: calc(100vw - 24px);
     max-height: calc(100% - 24px);
     background: var(--bg-panel, rgba(18, 24, 36, 0.88));

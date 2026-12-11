@@ -80,11 +80,14 @@ html, body {
 
 /* ---------- Top navbar ---------- */
 #app .navbar {
+  position: relative;
   height: var(--bar-h);
   padding: 0 14px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--border-color);
   box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 #app .nav-brand {
   margin-right: 14px;
@@ -125,9 +128,15 @@ html, body {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-3);
   border: 1px solid var(--border-color);
+  padding: 6px;
+}
+#app :is(.nav-dropdown-menu, .preset-dropdown, .preset-submenu, .layout-submenu) {
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
-  padding: 6px;
+}
+#app .nav-layout-menu {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 #app .preset-dropdown {
   overflow-y: auto !important;
@@ -498,7 +507,13 @@ html, body {
 /* Status bar */
 [data-theme="brutalism"] #app :is(.status-bar, #status-bar) { font-family: var(--font-mono); font-weight: 700; color: #111; }
 [data-theme="brutalism"] #app :is(.status-text, .valid-label, .lead-prefix, #sl-time-lead-label, .probe-coords) { color: #111 !important; }
+[data-theme="brutalism"] #app .toggle-switch-ui { background: #d4d0c8 !important; border: 1.5px solid #111; }
+[data-theme="brutalism"] #app .toggle-switch-ui.on { background: #0f8a3c !important; }
+[data-theme="brutalism"] #app .btn-toggle-load-mode.active .toggle-switch-ui.on { background: #ffe14d !important; border-color: #ffe14d; }
+[data-theme="brutalism"] #app .btn-toggle-load-mode.active .toggle-thumb { background: #111 !important; }
 [data-theme="brutalism"] #app .toggle-state-pill { color: #111; }
+[data-theme="brutalism"] #app :is(.btn-toggle-layers.active, .btn-toggle-load-mode.active, .btn-toggle-lighting.active) .toggle-state-pill { color: #ffe14d !important; background: rgba(255, 225, 77, 0.16) !important; }
+[data-theme="brutalism"] #app .nav-history-capsule { border: none !important; background: transparent !important; padding: 0 !important; box-shadow: none !important; }
 
 /* Inputs */
 [data-theme="brutalism"] #app :is(input[type="text"], input[type="number"], input[type="search"], input:not([type]), textarea, select) {

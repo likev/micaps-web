@@ -541,7 +541,7 @@
 
 <header id="navbar" class="navbar">
   <div class="nav-brand">
-    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.8)">MICAPS-Web</a>
+    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.9)">MICAPS-Web</a>
     <span class="brand-badge">PRO</span>
   </div>
 
@@ -978,7 +978,7 @@
 
           <div class="menu-divider" role="separator"></div>
 
-          <div class="menu-group-label" role="presentation">
+          <div class="menu-section-header" role="presentation">
             {t("nav.menu.language")}
           </div>
 
@@ -1047,10 +1047,9 @@
 
 <style>
   .navbar {
+    position: relative;
     height: 48px;
-    background: linear-gradient(180deg, var(--bg-secondary, #161b22) 0%, rgba(16, 21, 30, 0.96) 100%);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: linear-gradient(180deg, var(--bg-secondary, #161b22) 0%, rgba(16, 21, 30, 0.98) 100%);
     border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.04);
     display: flex;
@@ -1647,9 +1646,7 @@
     top: calc(100% + 5px);
     left: 0;
     min-width: 175px;
-    background: rgba(18, 24, 34, 0.96);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
+    background: rgba(18, 24, 34, 0.98);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.16));
     border-radius: 8px;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);

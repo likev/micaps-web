@@ -1,11 +1,12 @@
 {
   "name": "micaps-web",
-  "version": "1.12.8",
+  "version": "1.12.9",
   "private": true,
   "scripts": {
     "test": "cd client && bun test",
     "test:railway": "node scripts/runner_railway.cjs",
     "test:cdp": "node scripts/runner_cdp.cjs",
+    "test:tinybrowser": "bun scripts/runner_tinybrowser.mjs",
     "compact:config": "node scripts/compact-config.mjs",
     "build:client": "cd client && npm run build",
     "build:server": "cd server && go build -o micaps-server cmd/main.go",
