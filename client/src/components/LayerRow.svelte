@@ -2,6 +2,7 @@
   import { isWindRelated, isUpperAirStationLayer, getStationDatasetType } from "../ui/layers/layerDefaults.js";
   import { buildLevelsFromInterval } from "../layers/contour/contourLevels.js";
   import { getPaletteCategory, listPaletteFiles } from "../utils/paletteLoader.js";
+  import { COLORMAPS } from "../utils/colormaps.js";
   import { parseOffset, formatOffset, resolveLayerTime, parseTimestamp, getReferenceNowMs, isBasemapLayer } from "../utils/timeResolver.js";
   import StationFilter from "./StationFilter.svelte";
   import { localizeEntityName, getGlobalLocale, t } from "../lib/stores/i18n.svelte.js";
@@ -947,6 +948,71 @@
               <option value="globe">🌍 Globe (3D)</option>
               <option value="vertical-perspective">🪐 Perspective (3D)</option>
             </select>
+          </div>
+        </div>
+      {:else if layer.type === "plugin-wind-barbs" || (layer.type === "plugin-geojson" && Array.isArray(layer._pluginPointsData))}
+        {@const availablePalettes = Object.keys(COLORMAPS).filter((k) => !k.startsWith("palette:"))}
+        <div class="config-subtab-pane" class:active={currentSubtab === "general"} role="tabpanel">
+          <div class="config-row">
+            <label for="sel-plugin-cm-{layer.id}" class="select-label">{currentLocale === "zh" ? "色标" : "Palette"}</label>
+            <select
+              id="sel-plugin-cm-{layer.id}"
+              class="sel-palette-file"
+              value={layer.colormap || layer.config?.colormap || ""}
+              onchange={(e) => handleConfigChange("colormap", e.target.value)}
+            >
+              {#if layer.colormap && !availablePalettes.includes(layer.colormap)}
+                <option value={layer.colormap}>{layer.colormap}</option>
+              {/if}
+              {#each availablePalettes as cmName}
+                <option value={cmName}>{cmName}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="config-row">
+            <span>{currentLocale === "zh" ? "缩放" : "Plot Scale"}</span>
+            <input
+              type="range"
+              class="slider-plot-scale"
+              min="70"
+              max="160"
+              step="5"
+              value={Math.round((layer.config?.plotScale ?? 1.0) * 100)}
+              oninput={(e) => handleConfigChange("plotScale", parseInt(e.target.value, 10) / 100)}
+            />
+            <span class="opacity-label">{(layer.config?.plotScale ?? 1.0).toFixed(2)}×</span>
+          </div>
+          <div class="config-row">
+            <span>{t("layers.opacity")}</span>
+            <input
+              type="range"
+              class="slider-fill-opacity"
+              min="10"
+              max="100"
+              value={Math.round((layer.config?.opacity ?? 0.95) * 100)}
+              oninput={(e) => handleConfigChange("opacity", parseInt(e.target.value, 10) / 100)}
+            />
+            <span class="opacity-label">{Math.round((layer.config?.opacity ?? 0.95) * 100)}%</span>
+          </div>
+          <div class="config-row" style="flex-wrap: wrap;">
+            <label>
+              <input
+                type="checkbox"
+                checked={layer.config?.showLabels !== false}
+                onchange={(e) => handleConfigChange("showLabels", e.target.checked)}
+              />
+              <span>{currentLocale === "zh" ? "数值标注" : "Labels"}</span>
+            </label>
+            {#if layer.type === "plugin-wind-barbs"}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={layer.config?.colorBySpeed !== false}
+                  onchange={(e) => handleConfigChange("colorBySpeed", e.target.checked)}
+                />
+                <span>{currentLocale === "zh" ? "按风速着色" : "Color by Speed"}</span>
+              </label>
+            {/if}
           </div>
         </div>
       {:else}

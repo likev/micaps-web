@@ -23,6 +23,7 @@ import {
   resetPluginRegistryForTests,
 } from "../../src/plugins/pluginRegistryCore.js";
 import { getLayersForWindow, clearWindowWeatherLayers } from "../../src/ui/layerControl.js";
+import { getPluginWindBarbsController } from "../../src/plugins/pluginWindBarbs.js";
 import { buildLegendItems, clearLegends } from "../../src/ui/legend.js";
 import { getCurrentActiveWinId, setCurrentActiveWinId } from "../../src/lib/stores/layersCore.js";
 
@@ -282,9 +283,11 @@ describe("lyqx-rain-service plugin", () => {
     expect(proxiedTargets.length).toBe(3); // henan_county, henan_gugan, henan_area
     expect(proxiedTargets[0]).toContain("172.18.152.105:10003");
 
-    const mapSrc = map.getSource("plugin-lyqx-rain-service-aws-windexmax-src");
-    expect(mapSrc._data.features.length).toBe(2);
-    expect(getLayersForWindow(win).some((l) => l.id === "plugin-lyqx-rain-service-aws-windexmax")).toBe(true);
+    const wbLayer = getLayersForWindow(win).find((l) => l.id === "plugin-lyqx-rain-service-aws-windexmax");
+    expect(wbLayer).toBeTruthy();
+    expect(wbLayer.type).toBe("plugin-wind-barbs");
+    const wbCtrl = getPluginWindBarbsController("plugin-lyqx-rain-service-aws-windexmax");
+    expect(wbCtrl?.state?.points?.length).toBe(2);
     expect(buildLegendItems(win).length).toBe(1);
   });
 });

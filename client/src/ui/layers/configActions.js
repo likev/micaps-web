@@ -96,6 +96,18 @@ export function handleConfigAction(map, layerId, value, layer, winObj) {
     }
   }
 
+  if (
+    layer.type === "plugin-geojson" ||
+    layer.type === "plugin-wind-barbs" ||
+    layer.type === "plugin-image" ||
+    layer.type === "plugin-tile"
+  ) {
+    import("../../plugins/pluginLayerAdapter.js").then(({ applyPluginLayerConfig }) => {
+      applyPluginLayerConfig(map, layer, winObj, value);
+    });
+    return;
+  }
+
   if (layer.type === "pmtiles") {
     if (value.scheme !== undefined) {
       import("../../map/pmtilesLayers.js").then(({ applyBasemapScheme }) => {

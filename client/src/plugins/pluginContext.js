@@ -4,14 +4,26 @@
 import {
   addPluginGeoJSONLayer,
   addPluginPointsLayer,
+  addPluginWindBarbsLayer,
+  addPluginStationsLayer,
   addPluginGridLayer,
   addPluginImageOverlay,
   addPluginTileLayer,
+  applyPluginLayerConfig,
   interpolatePointsToGrid,
   makePluginLayerId,
   removePluginLayer,
   setPluginLayerVisibility,
 } from "./pluginLayerAdapter.js";
+import { COLORMAPS, setColormaps, getHexColor } from "../utils/colormaps.js";
+import { loadXMLPalette } from "../utils/paletteLoader.js";
+import { parseTimestamp } from "../utils/timeResolver.js";
+import {
+  filterObsFilesByStep,
+  selectObsChipsWindow,
+  getPeriodsForStep,
+} from "../ui/timeline/timelineMath.js";
+import { syncSliderObsFiles } from "../lib/stores/timelineCore.js";
 import {
   registerPluginPresetDef,
   unregisterPluginPresetDef,
@@ -95,7 +107,7 @@ export function createPluginContext(record, hostBindings, disposables) {
   };
 
   const ctx = {
-    apiVersion: "1.0",
+    apiVersion: "1.1",
     plugin: {
       id: pluginId,
       manifest,
@@ -174,6 +186,37 @@ export function createPluginContext(record, hostBindings, disposables) {
         hostBindings.syncLayers?.(winId);
         hostBindings.syncLegend?.(winId);
         return fullId;
+      },
+
+      addWindBarbs(opts = {}) {
+        const { win, winId, map } = resolveWinAndMap(opts.winId);
+        const fullId = addPluginWindBarbsLayer(map, win, pluginId, opts);
+        trackLayer(fullId, winId);
+        hostBindings.syncLayers?.(winId);
+        hostBindings.syncLegend?.(winId);
+        return fullId;
+      },
+
+      addStations(opts = {}) {
+        const { win, winId, map } = resolveWinAndMap(opts.winId);
+        const fullId = addPluginStationsLayer(map, win, pluginId, opts);
+        trackLayer(fullId, winId);
+        hostBindings.syncLayers?.(winId);
+        hostBindings.syncLegend?.(winId);
+        return fullId;
+      },
+
+      async setConfig(layerId, patch = {}, winId = null) {
+        const fullId = String(layerId).startsWith(`plugin-${pluginId}-`)
+          ? layerId
+          : makePluginLayerId(pluginId, layerId);
+        const { win, winId: resolvedId, map } = resolveWinAndMap(winId || trackedLayerEntries.get(fullId)?.winId);
+        const layer = getLayerById(fullId, win || resolvedId);
+        if (layer) {
+          await applyPluginLayerConfig(map, layer, win || resolvedId, patch);
+          hostBindings.syncLayers?.(resolvedId);
+          hostBindings.syncLegend?.(resolvedId);
+        }
       },
 
       addGrid(opts = {}) {
@@ -265,6 +308,7 @@ export function createPluginContext(record, hostBindings, disposables) {
           isObservation: preset.isObservation !== undefined ? Boolean(preset.isObservation) : true,
           isPlugin: true,
           pluginId,
+          autoRefresh: Boolean(preset.autoRefresh || preset.onAutoRefresh || preset.checkLatest),
           layers: [
             {
               id: `plugin-preset-${pluginId}-${preset.id}`,
@@ -276,6 +320,8 @@ export function createPluginContext(record, hostBindings, disposables) {
           ],
           _onLoad: preset.onLoad,
           _onUnload: preset.onUnload || null,
+          _onAutoRefresh: typeof preset.onAutoRefresh === "function" ? preset.onAutoRefresh : null,
+          _checkLatest: typeof preset.checkLatest === "function" ? preset.checkLatest : null,
         };
         registerPluginPresetDef(presetDef);
         hostBindings.onPresetsChanged?.();
@@ -350,6 +396,42 @@ export function createPluginContext(record, hostBindings, disposables) {
       },
     },
 
+    palettes: {
+      list() {
+        return Object.keys(COLORMAPS);
+      },
+
+      get(name) {
+        return COLORMAPS[name] ? COLORMAPS[name].map((s) => ({ ...s })) : null;
+      },
+
+      register(name, stops) {
+        const key = String(name || "").trim();
+        if (!key) throw new Error("ctx.palettes.register requires a non-empty palette name");
+        if (!Array.isArray(stops) || stops.length < 2) {
+          throw new Error("ctx.palettes.register requires an array of at least 2 { val, color } stops");
+        }
+        setColormaps({ ...COLORMAPS, [key]: stops });
+        return key;
+      },
+
+      async loadXml(palettePath, registerAs = null) {
+        const cleanPath = String(palettePath || "").trim();
+        if (!cleanPath) throw new Error("ctx.palettes.loadXml requires a palettePath");
+        const stops = await loadXMLPalette(cleanPath);
+        if (!stops || stops.length < 2) {
+          throw new Error(`Failed to load XML palette: ${cleanPath}`);
+        }
+        const key = registerAs ? String(registerAs).trim() : `palette:${pluginId}:${cleanPath}`;
+        setColormaps({ ...COLORMAPS, [key]: stops });
+        return { name: key, stops };
+      },
+
+      getColor(val, elementOrColormap, min = 0, max = 1) {
+        return getHexColor(val, elementOrColormap, elementOrColormap, min, max);
+      },
+    },
+
     timeline: {
       getState(winId = null) {
         const { win, winId: resolvedId } = resolveWinAndMap(winId);
@@ -360,7 +442,113 @@ export function createPluginContext(record, hostBindings, disposables) {
           cycle: win?.forecastCycle || tl?.currentInitCycle || null,
           obsTime: win?.obsTime || null,
           stepLength: win?.stepLength ?? tl?.currentStepLength ?? 6,
+          obsFiles: Array.isArray(tl?.obsFiles) ? [...tl.obsFiles] : [],
+          discretePeriods: Array.isArray(tl?.discretePeriods) ? [...tl.discretePeriods] : [],
+          wallClockCursor: win?.wallClockCursor ?? tl?.wallClockCursor ?? null,
         };
+      },
+
+      setObservationTimeline(opts = {}) {
+        const { win, winId: resolvedId } = resolveWinAndMap(opts.winId);
+        const files = Array.isArray(opts.files) ? opts.files.filter(Boolean) : [];
+        if (files.length === 0) return false;
+        const stepLength = Number(opts.stepLength) || 1;
+        const isUpper = Boolean(opts.isUpper);
+        const filtered = filterObsFilesByStep(files, stepLength, isUpper);
+        const activeList = filtered.length > 0 ? filtered : files;
+        const activeFile = opts.currentFile && activeList.includes(opts.currentFile)
+          ? opts.currentFile
+          : activeList[activeList.length - 1];
+        const ts = parseTimestamp(activeFile);
+
+        if (typeof hostBindings.setObsTimeline === "function") {
+          hostBindings.setObsTimeline(resolvedId, {
+            files,
+            filtered: activeList,
+            currentFile: activeFile,
+            stepLength,
+            isUpper,
+            title: opts.title || manifest.name || pluginId,
+            path: opts.path || `PLUGIN:${pluginId}`,
+          });
+          return true;
+        }
+
+        if (win) {
+          win.isObservation = true;
+          win.obsTime = activeFile;
+          win.stepLength = stepLength;
+          win._obsTimelinePath = opts.path || `PLUGIN:${pluginId}`;
+          win._obsTimeline = {
+            files: [...files],
+            file: activeFile,
+            path: opts.path || `PLUGIN:${pluginId}`,
+            stepLength,
+            isUpper,
+            winTitle: opts.title || manifest.name || pluginId,
+          };
+          if (ts !== null) win.wallClockCursor = ts;
+        }
+        const tl = hostBindings.getTimeline?.(resolvedId) || null;
+        if (tl) {
+          tl.currentMode = "obs";
+          tl.isUpperAirMode = isUpper;
+          tl.currentStepLength = stepLength;
+          tl.rawObsFiles = [...files];
+          const chips = selectObsChipsWindow(activeList, activeFile);
+          tl.obsFiles = chips.length > 0 ? chips : [...activeList];
+          const idx = tl.obsFiles.indexOf(activeFile);
+          tl.currentObsIdx = idx !== -1 ? idx : Math.max(0, tl.obsFiles.length - 1);
+          syncSliderObsFiles(tl, activeList, activeFile);
+          if (ts !== null) tl.wallClockCursor = ts;
+        }
+        return true;
+      },
+
+      setForecastTimeline(opts = {}) {
+        const { win, winId: resolvedId } = resolveWinAndMap(opts.winId);
+        const stepLength = [1, 3, 6, 12, 24].includes(Number(opts.stepLength)) ? Number(opts.stepLength) : 6;
+        const periods = Array.isArray(opts.periods) && opts.periods.length > 0
+          ? opts.periods.map(Number)
+          : getPeriodsForStep(stepLength);
+        const cycles = Array.isArray(opts.cycles) && opts.cycles.length > 0
+          ? [...opts.cycles]
+          : (opts.currentCycle ? [opts.currentCycle] : []);
+        const currentCycle = opts.currentCycle || cycles[0] || "";
+        const period = opts.period !== undefined && periods.includes(Number(opts.period))
+          ? Number(opts.period)
+          : periods[0];
+
+        if (typeof hostBindings.setNwpTimeline === "function") {
+          hostBindings.setNwpTimeline(resolvedId, {
+            cycles,
+            currentCycle,
+            periods,
+            period,
+            stepLength,
+            title: opts.title || manifest.name || pluginId,
+          });
+          return true;
+        }
+
+        if (win) {
+          win.isObservation = false;
+          win.forecastCycle = currentCycle;
+          win.period = period;
+          win.stepLength = stepLength;
+          win.discretePeriods = [...periods];
+        }
+        const tl = hostBindings.getTimeline?.(resolvedId) || null;
+        if (tl) {
+          tl.currentMode = "nwp";
+          tl.forecastCycles = [...cycles];
+          tl.currentInitCycle = currentCycle;
+          tl.currentStepLength = stepLength;
+          tl.discretePeriods = [...periods];
+          const idx = periods.indexOf(period);
+          tl.currentPeriodIdx = idx !== -1 ? idx : 0;
+        }
+        return true;
       },
 
       onChange(cb) {
@@ -368,6 +556,21 @@ export function createPluginContext(record, hostBindings, disposables) {
           return () => {};
         }
         const off = hostBindings.subscribeTimeChange(cb);
+        track(off);
+        return off;
+      },
+    },
+
+    autoRefresh: {
+      isEnabled() {
+        return Boolean(hostBindings.isAutoRefreshEnabled?.());
+      },
+
+      onTick(cb) {
+        if (typeof cb !== "function" || typeof hostBindings.subscribeAutoRefresh !== "function") {
+          return () => {};
+        }
+        const off = hostBindings.subscribeAutoRefresh(cb);
         track(off);
         return off;
       },
@@ -446,6 +649,15 @@ export function createPluginContext(record, hostBindings, disposables) {
       getTheme() {
         if (typeof hostBindings.getTheme === "function") return hostBindings.getTheme();
         return (typeof document !== "undefined" && document.documentElement?.getAttribute?.("data-theme")) || "dark";
+      },
+
+      onThemeChange(cb) {
+        if (typeof cb !== "function" || typeof hostBindings.subscribeThemeChange !== "function") {
+          return () => {};
+        }
+        const off = hostBindings.subscribeThemeChange(cb);
+        track(off);
+        return off;
       },
 
       getLocale() {

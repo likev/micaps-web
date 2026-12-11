@@ -6,8 +6,15 @@ import { getActiveWindow } from "../ui/tabWindowManager.js";
 import { renderContourLayers, removeContourLayer } from "../layers/contourLayer.js";
 import { renderGridRaster, removeRasterLayer } from "../layers/rasterLayer.js";
 import { renderWindStreamlines, renderGridWindBarbs, stopWindAnimation, removeGridWindBarbs } from "../layers/windLayer.js";
+import { renderStationWeatherPlots, removeStationLayer } from "../layers/stationLayer.js";
 import { updateLegend, removeLegend } from "../ui/legend.js";
-import { getHexColor } from "../utils/colormaps.js";
+import { getHexColor, COLORMAPS, setColormaps } from "../utils/colormaps.js";
+import { loadXMLPalette } from "../utils/paletteLoader.js";
+import {
+  renderPluginWindBarbsOverlay,
+  getPluginWindBarbsController,
+  removePluginWindBarbsOverlay,
+} from "./pluginWindBarbs.js";
 
 export function makePluginLayerId(pluginId, localId) {
   const safePlugin = String(pluginId || "plugin").replace(/[^a-z0-9_-]/gi, "-");
@@ -198,10 +205,11 @@ function safeRemoveMapSource(map, id) {
 export function addPluginGeoJSONLayer(map, win, pluginId, opts = {}) {
   if (!map) throw new Error("No active map available for addGeoJSON");
   const fullId = makePluginLayerId(pluginId, opts.id || `geojson-${Date.now()}`);
+  const snap = win?.layerSnapshots?.find((s) => s.id === fullId);
   const srcId = `${fullId}-src`;
   const mainLayerId = `${fullId}-lyr`;
   const labelLayerId = `${fullId}-lbl`;
-  const visible = opts.visible !== false;
+  const visible = snap ? snap.visible !== false : (opts.visible !== false);
   const layerType = opts.type || "circle";
   const data = opts.data || { type: "FeatureCollection", features: [] };
 
@@ -296,17 +304,22 @@ export function addPluginGeoJSONLayer(map, win, pluginId, opts = {}) {
     type: "plugin-geojson",
     pluginId,
     element: opts.element || "PLUGIN",
+    colormap: opts.colormap || null,
     groupId: opts.groupId || `plugin-${pluginId}`,
     visible,
     removable: true,
     color: opts.color || "#58a6ff",
+    stats: opts.stats || null,
     config: {
-      opacity: opts.opacity ?? 0.9,
+      opacity: snap?.config?.opacity ?? opts.opacity ?? 0.9,
+      ...(opts.config || {}),
     },
     _pluginMapLayers: mapLayerIds,
     _pluginMapSources: [srcId],
     _pluginLayerType: layerType,
     _pluginCleanup: clickCleanup,
+    _pluginPointsData: opts._pluginPointsData || null,
+    _pluginPointsMeta: opts._pluginPointsMeta || null,
   }, win);
 
   if (opts.colormap && opts.stats && visible) {
@@ -327,9 +340,56 @@ export function addPluginGeoJSONLayer(map, win, pluginId, opts = {}) {
  * Convenience helper for rendering a local or remote lon/lat/val point list.
  */
 export function addPluginPointsLayer(map, win, pluginId, opts = {}) {
+  const fullId = makePluginLayerId(pluginId, opts.id || `points-${Date.now()}`);
+  const snap = win?.layerSnapshots?.find((s) => s.id === fullId);
   const points = Array.isArray(opts.points) ? opts.points : [];
   const elementName = opts.element || opts.colormap || "TMP";
-  const colormapName = opts.colormap || elementName;
+  const colormapName = snap?.colormap || snap?.config?.colormap || opts.colormap || elementName;
+  const radius = Number(snap?.config?.radius ?? opts.radius ?? 7) || 7;
+  const plotScale = Number(snap?.config?.plotScale ?? opts.plotScale ?? 1.0) || 1.0;
+  const showLabels = snap?.config?.showLabels !== undefined ? Boolean(snap.config.showLabels) : (opts.showLabels !== false);
+  const opacity = snap?.config?.opacity ?? opts.opacity ?? 0.95;
+
+  const { features, min, max, parsed } = buildPluginPointsGeoJSON(points, elementName, colormapName, opts.unit || "");
+
+  return addPluginGeoJSONLayer(map, win, pluginId, {
+    ...opts,
+    type: "circle",
+    data: { type: "FeatureCollection", features },
+    showLabels,
+    labelField: "_label",
+    labelSize: Math.round((opts.labelSize || 11) * plotScale),
+    colormap: opts.showLegend !== false ? colormapName : null,
+    stats: { min, max },
+    opacity,
+    config: {
+      opacity,
+      colormap: colormapName,
+      palettePath: snap?.config?.palettePath || opts.palettePath || "",
+      radius,
+      plotScale,
+      showLabels,
+      showLegend: opts.showLegend !== false,
+    },
+    _pluginPointsData: parsed,
+    _pluginPointsMeta: {
+      element: elementName,
+      unit: opts.unit || "",
+      showLegend: opts.showLegend !== false,
+      labelSize: opts.labelSize || 11,
+    },
+    paint: {
+      "circle-radius": radius * plotScale,
+      "circle-color": ["get", "_color"],
+      "circle-stroke-width": 1.5,
+      "circle-stroke-color": "#ffffff",
+      "circle-opacity": opacity,
+      ...(opts.paint || {}),
+    },
+  });
+}
+
+function buildPluginPointsGeoJSON(points, elementName, colormapName, unit = "") {
   let min = Infinity;
   let max = -Infinity;
   const parsed = [];
@@ -360,7 +420,7 @@ export function addPluginPointsLayer(map, win, pluginId, opts = {}) {
     }
     const labelText = p.label !== undefined
       ? String(p.label)
-      : (Number.isFinite(p.val) ? `${p.val}${opts.unit || ""}` : "");
+      : (Number.isFinite(p.val) ? `${p.val}${unit}` : "");
     return {
       type: "Feature",
       id: idx,
@@ -373,23 +433,140 @@ export function addPluginPointsLayer(map, win, pluginId, opts = {}) {
     };
   });
 
-  return addPluginGeoJSONLayer(map, win, pluginId, {
+  return { features, min, max, parsed };
+}
+
+/**
+ * Renders discrete station/point wind records as CMA/MICAPS metric wind barbs
+ * using MICAPS-Web's native drawWindBarbCanvas symbology on a Canvas 2D overlay.
+ */
+export function addPluginWindBarbsLayer(map, win, pluginId, opts = {}) {
+  if (!map) throw new Error("No active map available for addWindBarbs");
+  const fullId = makePluginLayerId(pluginId, opts.id || `windbarbs-${Date.now()}`);
+  const snap = win?.layerSnapshots?.find((s) => s.id === fullId);
+  const visible = snap ? snap.visible !== false : (opts.visible !== false);
+  const opacity = snap?.config?.opacity ?? opts.opacity ?? 0.95;
+  const plotScale = Number(snap?.config?.plotScale ?? opts.plotScale ?? 1.0) || 1.0;
+  const showLabels = snap?.config?.showLabels !== undefined ? Boolean(snap.config.showLabels) : (opts.showLabels !== false);
+  const colorBySpeed = snap?.config?.colorBySpeed !== undefined ? Boolean(snap.config.colorBySpeed) : (opts.colorBySpeed !== false);
+  const colormap = snap?.colormap || snap?.config?.colormap || opts.colormap || "WIND";
+  const element = opts.element || "WIND";
+
+  const { stats } = renderPluginWindBarbsOverlay(map, fullId, {
     ...opts,
-    type: "circle",
-    data: { type: "FeatureCollection", features },
-    showLabels: opts.showLabels !== false,
-    labelField: "_label",
-    colormap: opts.showLegend !== false ? colormapName : null,
-    stats: { min, max },
-    paint: {
-      "circle-radius": opts.radius || 7,
-      "circle-color": ["get", "_color"],
-      "circle-stroke-width": 1.5,
-      "circle-stroke-color": "#ffffff",
-      "circle-opacity": opts.opacity ?? 0.95,
-      ...(opts.paint || {}),
-    },
+    visible,
+    opacity,
+    plotScale,
+    showLabels,
+    colorBySpeed,
+    colormap,
+    element,
   });
+
+  addOrUpdateLayer({
+    id: fullId,
+    name: opts.name || opts.id || "Wind Barbs (Plugin)",
+    type: "plugin-wind-barbs",
+    pluginId,
+    element,
+    model: opts.model || `PLUGIN:${pluginId}`,
+    colormap,
+    groupId: opts.groupId || `plugin-${pluginId}`,
+    visible,
+    removable: true,
+    color: opts.color || "#38bdf8",
+    stats,
+    config: {
+      opacity,
+      plotScale,
+      showLabels,
+      colorBySpeed,
+      colormap,
+      palettePath: snap?.config?.palettePath || opts.palettePath || "",
+      showLegend: opts.showLegend !== false,
+    },
+  }, win);
+
+  if (visible && opts.showLegend !== false && colorBySpeed) {
+    updateLegend(element, colormap, stats.min, stats.max, win, {
+      layerId: fullId,
+      id: fullId,
+      name: opts.name || "Wind Speed",
+    });
+  }
+
+  if (win && getActiveWindow() === win) {
+    syncLayerControlForWindow(win);
+  }
+  return fullId;
+}
+
+/**
+ * Renders a plugin station collection using MICAPS-Web's native 9-position WMO/CMA
+ * station weather plot renderer (wind barbs, temp, rain, pressure, StationFilter, Plot Scale).
+ */
+export function addPluginStationsLayer(map, win, pluginId, opts = {}) {
+  if (!map) throw new Error("No active map available for addStations");
+  const fullId = makePluginLayerId(pluginId, opts.id || `stations-${Date.now()}`);
+  const snap = win?.layerSnapshots?.find((s) => s.id === fullId);
+  const visible = snap ? snap.visible !== false : (opts.visible !== false);
+
+  let geojson;
+  if (opts.data?.type === "FeatureCollection" && Array.isArray(opts.data.features)) {
+    geojson = opts.data;
+  } else {
+    const list = Array.isArray(opts.stations) ? opts.stations : (Array.isArray(opts.points) ? opts.points : []);
+    const features = list
+      .map((s) => {
+        const lon = Number(s?.lon ?? s?.lng ?? s?.longitude);
+        const lat = Number(s?.lat ?? s?.latitude);
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+        return {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [lon, lat] },
+          properties: { ...s },
+        };
+      })
+      .filter(Boolean);
+    geojson = { type: "FeatureCollection", features };
+  }
+
+  const stnConfig = {
+    showTemp: opts.showTemp ?? true,
+    showDewpoint: opts.showDewpoint ?? false,
+    showWind: opts.showWind ?? true,
+    showPressure: opts.showPressure ?? false,
+    showCloud: opts.showCloud ?? false,
+    showWeather: opts.showWeather ?? false,
+    showRain6: opts.showRain6 ?? false,
+    showVisibility: opts.showVisibility ?? false,
+    showStationId: opts.showStationId ?? false,
+    plotScale: Number(opts.plotScale ?? 1.0) || 1.0,
+    ...(opts.config || {}),
+    ...(snap?.config || {}),
+  };
+
+  renderStationWeatherPlots(map, geojson, visible, stnConfig, fullId);
+
+  addOrUpdateLayer({
+    id: fullId,
+    name: opts.name || opts.id || "Plugin Stations",
+    type: "station",
+    pluginId,
+    element: opts.element || "PLOT",
+    model: opts.model || `PLUGIN:${pluginId}`,
+    groupId: opts.groupId || `plugin-${pluginId}`,
+    visible,
+    removable: true,
+    color: opts.color || "#38bdf8",
+    stationsGeoJSON: geojson,
+    config: stnConfig,
+  }, win);
+
+  if (win && getActiveWindow() === win) {
+    syncLayerControlForWindow(win);
+  }
+  return fullId;
 }
 
 /**
@@ -398,19 +575,24 @@ export function addPluginPointsLayer(map, win, pluginId, opts = {}) {
 export function addPluginGridLayer(map, win, pluginId, opts = {}) {
   if (!map) throw new Error("No active map available for addGrid");
   const fullId = makePluginLayerId(pluginId, opts.id || `grid-${Date.now()}`);
+  const snap = win?.layerSnapshots?.find((s) => s.id === fullId);
   const gridData = normalizePluginGridData(opts.gridData);
   const element = opts.element || "TMP";
-  const colormap = opts.colormap || element;
-  const render = opts.render || {};
-  const visible = opts.visible !== false;
+  const colormap = snap?.colormap || snap?.config?.colormap || opts.colormap || element;
+  const render = { ...(opts.render || {}), ...(snap?.config || {}) };
+  const visible = snap ? snap.visible !== false : (opts.visible !== false);
   const isWind = Boolean(opts.isWind || (gridData.u && gridData.v && !gridData.values));
   const showFill = render.showFill !== undefined ? Boolean(render.showFill) : (!isWind && !render.showRaster);
   const showRaster = Boolean(render.showRaster);
   const showLine = render.showLine !== undefined ? Boolean(render.showLine) : !isWind;
   const showLabels = render.showLabels !== undefined ? Boolean(render.showLabels) : showLine;
   const opacity = render.opacity ?? 0.75;
-  const lineColor = render.lineColor || "#ffffff";
+  const lineColor = snap?.color || render.lineColor || "#ffffff";
   const lineWidth = render.lineWidth ?? 1.8;
+
+  if (isWind && win) {
+    win.windGridData = gridData;
+  }
 
   if (!isWind && (showFill || showLine)) {
     renderContourLayers(map, gridData, element, {
@@ -576,11 +758,20 @@ export function addPluginTileLayer(map, win, pluginId, opts = {}) {
 }
 
 export function isCustomPluginLayerType(type) {
-  return type === "plugin-geojson" || type === "plugin-image" || type === "plugin-tile";
+  return (
+    type === "plugin-geojson" ||
+    type === "plugin-wind-barbs" ||
+    type === "plugin-image" ||
+    type === "plugin-tile"
+  );
 }
 
 export function setPluginLayerVisibility(map, layer, visible) {
   if (!map || !layer) return;
+  if (layer.type === "plugin-wind-barbs") {
+    getPluginWindBarbsController(layer.id)?.setVisible(visible);
+    return;
+  }
   const vis = visible ? "visible" : "none";
   const ids = Array.isArray(layer._pluginMapLayers) ? layer._pluginMapLayers : [];
   for (const id of ids) {
@@ -594,6 +785,10 @@ export function setPluginLayerVisibility(map, layer, visible) {
 
 export function setPluginLayerOpacity(map, layer, opacity) {
   if (!map || !layer) return;
+  if (layer.type === "plugin-wind-barbs") {
+    getPluginWindBarbsController(layer.id)?.setOpacity(opacity);
+    return;
+  }
   const val = Math.max(0, Math.min(1, Number(opacity)));
   const ids = Array.isArray(layer._pluginMapLayers) ? layer._pluginMapLayers : [];
   const t = layer._pluginLayerType || "raster";
@@ -612,16 +807,124 @@ export function setPluginLayerOpacity(map, layer, opacity) {
   }
 }
 
+/**
+ * Applies live palette, plotScale/radius, showLabels, colorBySpeed, and opacity
+ * updates from LayersPanel (LayerRow -> configActions) to plugin point & wind-barb layers.
+ */
+export async function applyPluginLayerConfig(map, layer, win, patch = {}) {
+  if (!map || !layer || !patch || typeof patch !== "object") return;
+  layer.config = { ...(layer.config || {}), ...patch };
+
+  let nextColormap = patch.colormap !== undefined ? patch.colormap : (layer.colormap || layer.config?.colormap);
+  if (patch.palettePath !== undefined) {
+    if (patch.palettePath) {
+      const paletteKey = `palette:${layer.id}`;
+      try {
+        const stops = await loadXMLPalette(patch.palettePath);
+        if (stops && stops.length >= 2) {
+          setColormaps({ ...COLORMAPS, [paletteKey]: stops });
+          nextColormap = paletteKey;
+        }
+      } catch (err) {
+        console.warn(`[PluginLayer] Failed to load XML palette ${patch.palettePath}:`, err);
+      }
+    } else {
+      nextColormap = layer.element || "TMP";
+    }
+  }
+  if (nextColormap) {
+    layer.colormap = nextColormap;
+    layer.config.colormap = nextColormap;
+  }
+
+  if (layer.type === "plugin-wind-barbs") {
+    const ctrl = getPluginWindBarbsController(layer.id);
+    if (ctrl) {
+      ctrl.updateConfig({
+        ...patch,
+        colormap: nextColormap || ctrl.state.colormap,
+      });
+      if (layer.visible !== false && layer.config?.showLegend !== false && ctrl.state.colorBySpeed) {
+        updateLegend(layer.element || "WIND", ctrl.state.colormap, ctrl.state.stats.min, ctrl.state.stats.max, win, {
+          layerId: layer.id,
+          id: layer.id,
+          name: layer.name || "Wind Speed",
+        });
+      }
+    }
+    return;
+  }
+
+  if (layer.type === "plugin-geojson") {
+    const mainLayerId = `${layer.id}-lyr`;
+    const labelLayerId = `${layer.id}-lbl`;
+    const srcId = `${layer.id}-src`;
+
+    if (patch.opacity !== undefined) {
+      setPluginLayerOpacity(map, layer, patch.opacity);
+    }
+
+    if ((patch.radius !== undefined || patch.plotScale !== undefined) && map.getLayer?.(mainLayerId)) {
+      const r = Number(layer.config?.radius ?? 7) || 7;
+      const sc = Number(layer.config?.plotScale ?? 1.0) || 1.0;
+      try {
+        map.setPaintProperty?.(mainLayerId, "circle-radius", r * sc);
+      } catch {}
+      if (map.getLayer?.(labelLayerId)) {
+        const baseSz = Number(layer._pluginPointsMeta?.labelSize ?? 11) || 11;
+        try {
+          map.setLayoutProperty?.(labelLayerId, "text-size", Math.round(baseSz * sc));
+        } catch {}
+      }
+    }
+
+    if (patch.showLabels !== undefined && map.getLayer?.(labelLayerId)) {
+      try {
+        map.setLayoutProperty?.(labelLayerId, "visibility", (layer.visible !== false && patch.showLabels) ? "visible" : "none");
+      } catch {}
+    }
+
+    if ((patch.colormap !== undefined || patch.palettePath !== undefined) && Array.isArray(layer._pluginPointsData)) {
+      const elem = layer._pluginPointsMeta?.element || layer.element || "TMP";
+      const unit = layer._pluginPointsMeta?.unit || "";
+      const { features, min, max } = buildPluginPointsGeoJSON(layer._pluginPointsData, elem, nextColormap || elem, unit);
+      layer.stats = { min, max };
+      const src = map.getSource?.(srcId);
+      if (src && typeof src.setData === "function") {
+        src.setData({ type: "FeatureCollection", features });
+      }
+      if (layer.visible !== false && layer.config?.showLegend !== false && nextColormap) {
+        updateLegend(elem, nextColormap, min, max, win, {
+          layerId: layer.id,
+          id: layer.id,
+          name: layer.name || layer.id,
+        });
+      }
+    }
+    return;
+  }
+
+  if (patch.opacity !== undefined) {
+    setPluginLayerOpacity(map, layer, patch.opacity);
+  }
+}
+
 export function removePluginLayer(map, layer, win = null) {
   if (!layer) return;
   try {
     layer._pluginCleanup?.();
   } catch {}
-  if (isCustomPluginLayerType(layer.type)) {
+  if (layer.type === "plugin-wind-barbs") {
+    removePluginWindBarbsOverlay(layer.id);
+    removeLegend(layer.id || layer.element, win);
+  } else if (isCustomPluginLayerType(layer.type)) {
     const lyrIds = Array.isArray(layer._pluginMapLayers) ? layer._pluginMapLayers : [];
     const srcIds = Array.isArray(layer._pluginMapSources) ? layer._pluginMapSources : [];
     for (const id of lyrIds) safeRemoveMapLayer(map, id);
     for (const id of srcIds) safeRemoveMapSource(map, id);
+    removeLegend(layer.id || layer.element, win);
+  } else if (layer.type === "station") {
+    removeStationLayer(map, layer.id);
     removeLegend(layer.id || layer.element, win);
   } else {
     removeContourLayer(map, layer.id, win);

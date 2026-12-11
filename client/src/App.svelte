@@ -15,7 +15,7 @@
   import PluginPanelHost from "./components/PluginPanelHost.svelte";
   import PluginManagerModal from "./components/PluginManagerModal.svelte";
   import { pluginState } from "./plugins/pluginRegistry.svelte.js";
-  import { initPlugins, emitPluginTimeChange } from "./plugins/pluginHost.js";
+  import { initPlugins, emitPluginTimeChange, emitPluginAutoRefreshTick, emitPluginThemeChange } from "./plugins/pluginHost.js";
 
   import { ui, showToast, showTooltip, hideTooltip } from "./lib/stores/ui.svelte.js";
   import { app } from "./lib/stores/app.svelte.js";
@@ -236,6 +236,12 @@
         await refreshForecastTimeline(win, true);
       }
     }
+    await emitPluginAutoRefreshTick({
+      winId: activeWin?.id || null,
+      timestamp: Date.now(),
+      isPlaying: Boolean(playback.isPlaying || app.isPlaying),
+      historyMode: Boolean(app.historyMode),
+    });
   }
 
   onMount(async () => {
@@ -284,6 +290,83 @@
       getWindowById,
       getMapInstance,
       getTimeline: (winId) => (winId ? timelinesByWindow[winId] : null),
+      isAutoRefreshEnabled: () => Boolean(app.autoRefresh),
+      getTheme: () => getGlobalTheme(),
+      setObsTimeline: (winId, payload) => {
+        const w = (winId ? getWindowById(winId) : activeWin) || activeWin;
+        if (!w || !payload || !Array.isArray(payload.files) || payload.files.length === 0) return;
+        const tl = getOrCreateTimeline(w.id);
+        const filtered = Array.isArray(payload.filtered) && payload.filtered.length > 0 ? payload.filtered : payload.files;
+        const activeFile = payload.currentFile || filtered[filtered.length - 1];
+        const ts = parseTimestamp(activeFile);
+        w.isObservation = true;
+        w.obsTime = activeFile;
+        w.stepLength = payload.stepLength || 1;
+        w._obsTimelinePath = payload.path || w._obsTimelinePath;
+        w._obsTimeline = {
+          files: [...payload.files],
+          file: activeFile,
+          path: payload.path || "",
+          stepLength: w.stepLength,
+          isUpper: Boolean(payload.isUpper),
+          winTitle: payload.title || w.title,
+        };
+        if (ts !== null) w.wallClockCursor = ts;
+        tl.currentMode = "obs";
+        tl.isUpperAirMode = Boolean(payload.isUpper);
+        tl.currentStepLength = w.stepLength;
+        tl.currentWinTitle = payload.title || "";
+        tl.rawObsFiles = [...payload.files];
+        const chips = selectObsChipsWindow(filtered, activeFile);
+        tl.obsFiles = chips.length > 0 ? chips : [...filtered];
+        const idx = tl.obsFiles.indexOf(activeFile);
+        tl.currentObsIdx = idx !== -1 ? idx : Math.max(0, tl.obsFiles.length - 1);
+        syncSliderObsFiles(tl, filtered, activeFile);
+        if (ts !== null) tl.wallClockCursor = ts;
+        if (w === activeWin) {
+          ui.timelineVisible = true;
+          app.isObservation = true;
+          app.obsTime = activeFile;
+        }
+        updateWindowTitle(w);
+      },
+      setNwpTimeline: (winId, payload) => {
+        const w = (winId ? getWindowById(winId) : activeWin) || activeWin;
+        if (!w || !payload) return;
+        const tl = getOrCreateTimeline(w.id);
+        const periods = Array.isArray(payload.periods) && payload.periods.length > 0
+          ? payload.periods
+          : getPeriodsForStep(payload.stepLength || 6);
+        const cycles = Array.isArray(payload.cycles) ? payload.cycles : [];
+        const cycle = payload.currentCycle || cycles[0] || "";
+        const period = payload.period !== undefined ? payload.period : periods[0];
+        w.isObservation = false;
+        w.forecastCycle = cycle;
+        w.period = period;
+        w.stepLength = payload.stepLength || 6;
+        w.discretePeriods = [...periods];
+        w._nwpTimeline = {
+          period,
+          winTitle: payload.title || w.title,
+          initCycle: cycle,
+          cycles: [...cycles],
+          stepLength: w.stepLength,
+        };
+        tl.currentMode = "nwp";
+        tl.forecastCycles = [...cycles];
+        tl.currentInitCycle = cycle;
+        tl.currentStepLength = w.stepLength;
+        tl.discretePeriods = [...periods];
+        const pIdx = periods.indexOf(period);
+        tl.currentPeriodIdx = pIdx !== -1 ? pIdx : 0;
+        if (w === activeWin) {
+          ui.timelineVisible = true;
+          app.isObservation = false;
+          app.period = period;
+          if (cycle) app.cycle = cycle;
+        }
+        updateWindowTitle(w);
+      },
       syncLayers: syncLayersState,
       syncLegend: syncLegendState,
       showToast,
@@ -2894,6 +2977,15 @@
       } catch {}
     }
   }
+
+  let prevPluginTheme = $state(null);
+  $effect(() => {
+    const nextTheme = getGlobalTheme();
+    if (prevPluginTheme !== null && nextTheme !== prevPluginTheme) {
+      emitPluginThemeChange(nextTheme);
+    }
+    prevPluginTheme = nextTheme;
+  });
 
   // Opening the config editor auto-hides floating profile panels
   // (T-LogP, Time-Height, Line-Height, Hovmoller/Time-Line). The timeline

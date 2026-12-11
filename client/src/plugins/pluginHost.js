@@ -13,6 +13,8 @@ import { createPluginContext } from "./pluginContext.js";
 
 const activePlugins = new Map(); // pluginId -> { record, module, ctx, disposables, abortControllers }
 const timeChangeListeners = new Set();
+const autoRefreshListeners = new Set();
+const themeChangeListeners = new Set();
 let hostBindings = {};
 let initialized = false;
 
@@ -36,12 +38,42 @@ export function emitPluginTimeChange(event) {
   }
 }
 
+export async function emitPluginAutoRefreshTick(info = {}) {
+  const tasks = [];
+  for (const cb of autoRefreshListeners) {
+    tasks.push(
+      Promise.resolve()
+        .then(() => cb(info))
+        .catch((e) => console.warn("[PluginHost] autoRefresh listener error:", e))
+    );
+  }
+  await Promise.allSettled(tasks);
+}
+
+export function emitPluginThemeChange(theme) {
+  for (const cb of themeChangeListeners) {
+    try {
+      cb(theme);
+    } catch (e) {
+      console.warn("[PluginHost] theme listener error:", e);
+    }
+  }
+}
+
 function getEffectiveBindings() {
   return {
     ...hostBindings,
     subscribeTimeChange(cb) {
       timeChangeListeners.add(cb);
       return () => timeChangeListeners.delete(cb);
+    },
+    subscribeAutoRefresh(cb) {
+      autoRefreshListeners.add(cb);
+      return () => autoRefreshListeners.delete(cb);
+    },
+    subscribeThemeChange(cb) {
+      themeChangeListeners.add(cb);
+      return () => themeChangeListeners.delete(cb);
     },
   };
 }
@@ -276,9 +308,63 @@ export async function executePluginPreset(presetOrId, req = {}) {
       period: req.period ?? null,
       level: req.level ?? null,
       obsTime: req.obsTime ?? null,
+      cycle: req.cycle ?? null,
+      stepLength: req.stepLength ?? null,
       isTimeStep: Boolean(req.isTimeStep),
+      isReload: Boolean(req.isReload),
+      isAutoRefresh: Boolean(req.isAutoRefresh),
+      preserveVisibility: Boolean(req.preserveVisibility),
+      silent: Boolean(req.silent),
       signal: ac.signal,
     });
+  } finally {
+    entry?.abortControllers?.delete(ac);
+  }
+}
+
+export async function checkAndRefreshPluginPreset(presetOrId, req = {}) {
+  const preset = typeof presetOrId === "string"
+    ? getPluginPresetById(presetOrId)
+    : (presetOrId?._onLoad ? presetOrId : getPluginPresetById(presetOrId?.id));
+  if (!preset || (!preset.autoRefresh && !preset._onAutoRefresh && !preset._checkLatest)) {
+    return { refreshed: false, reason: "plugin-no-autorefresh" };
+  }
+  const entry = activePlugins.get(preset.pluginId);
+  const ac = new AbortController();
+  entry?.abortControllers?.add(ac);
+  const payload = {
+    winId: req.winId || null,
+    period: req.period ?? null,
+    level: req.level ?? null,
+    obsTime: req.obsTime ?? null,
+    cycle: req.cycle ?? null,
+    stepLength: req.stepLength ?? null,
+    isReload: true,
+    isAutoRefresh: true,
+    preserveStep: true,
+    preserveVisibility: true,
+    silent: true,
+    signal: ac.signal,
+  };
+  try {
+    if (typeof preset._checkLatest === "function") {
+      const checkRes = await preset._checkLatest(payload);
+      const hasUpdate = typeof checkRes === "object" && checkRes !== null
+        ? Boolean(checkRes.hasUpdate)
+        : Boolean(checkRes);
+      if (!hasUpdate) {
+        return { refreshed: false, reason: "up-to-date" };
+      }
+      if (typeof checkRes === "object" && checkRes?.latestFile) {
+        payload.latestFile = checkRes.latestFile;
+      }
+    }
+    if (typeof preset._onAutoRefresh === "function") {
+      await preset._onAutoRefresh(payload);
+    } else if (typeof preset._onLoad === "function") {
+      await preset._onLoad(payload);
+    }
+    return { refreshed: true, mode: "plugin", latestFile: payload.latestFile || null };
   } finally {
     entry?.abortControllers?.delete(ac);
   }
@@ -297,6 +383,8 @@ export async function shutdownAllPluginsForTests() {
     await unloadPlugin(id);
   }
   timeChangeListeners.clear();
+  autoRefreshListeners.clear();
+  themeChangeListeners.clear();
   initialized = false;
   moduleImporter = defaultModuleImporter;
 }

@@ -11,6 +11,7 @@ import {
   getFocusedDatasetGroup,
   shouldHideTimelineForGroup,
 } from "../lib/services/appWorkflow.js";
+import { checkAndRefreshPluginPreset } from "../plugins/pluginHost.js";
 
 export const AUTO_REFRESH_INTERVAL_MS = 60 * 1000;
 
@@ -59,7 +60,14 @@ function isFileNewer(candidateFile, currentFile) {
  */
 export function isWindowAtLatestScan(win, timeline = null) {
   if (!win || !win.activeGroup) return false;
-  if (win.activeGroup.isPlugin || shouldHideTimelineForGroup(win.activeGroup)) return false;
+  if (shouldHideTimelineForGroup(win.activeGroup)) return false;
+  if (win.activeGroup.isPlugin) {
+    // Plugin presets without a registered timeline are always eligible;
+    // plugin presets WITH an observation/NWP timeline follow the same latest-scan gate.
+    const hasObs = Array.isArray(timeline?.obsFiles) && timeline.obsFiles.length > 0;
+    const hasCycles = Array.isArray(timeline?.forecastCycles) && timeline.forecastCycles.length > 0;
+    if (!hasObs && !hasCycles) return true;
+  }
 
   const isObs = Boolean(win.isObservation || timeline?.currentMode === "obs");
   if (isObs) {
@@ -237,7 +245,7 @@ export async function checkAndAutoRefreshWindow(win, ctx = {}) {
   if (isPlaying) return { refreshed: false, reason: "playing" };
   if (isDocumentHidden) return { refreshed: false, reason: "tab-hidden" };
   if (!win || !win.activeGroup) return { refreshed: false, reason: "no-group" };
-  if (win.activeGroup.isPlugin || shouldHideTimelineForGroup(win.activeGroup)) {
+  if (shouldHideTimelineForGroup(win.activeGroup)) {
     return { refreshed: false, reason: "unsupported-group" };
   }
   if (!isWindowAtLatestScan(win, timeline)) {
@@ -252,6 +260,17 @@ export async function checkAndAutoRefreshWindow(win, ctx = {}) {
   const seqAtStart = win.loadSeq || 0;
   inFlightWindowKeys.add(winKey);
   try {
+    if (win.activeGroup.isPlugin) {
+      const pluginRes = await checkAndRefreshPluginPreset(win.activeGroup, {
+        winId: win.id,
+        period: win.period,
+        level: win.level,
+        obsTime: win.obsTime,
+        cycle: win.forecastCycle,
+        stepLength: win.stepLength,
+      });
+      return pluginRes;
+    }
     const isObs = Boolean(win.isObservation || timeline?.currentMode === "obs");
     if (isObs) {
       const target = resolveObsRefreshTarget(win, timeline);

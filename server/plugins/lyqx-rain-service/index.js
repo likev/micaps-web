@@ -19,6 +19,45 @@ import {
 
 const LUOYANG_CENTER = [112.45, 34.62];
 
+const LYQX_RAIN_STOPS = [
+  { val: 0.1, color: [166, 242, 143, 255] },
+  { val: 10, color: [61, 186, 61, 255] },
+  { val: 25, color: [97, 184, 255, 255] },
+  { val: 50, color: [0, 0, 225, 255] },
+  { val: 100, color: [250, 0, 250, 255] },
+  { val: 250, color: [128, 0, 64, 255] },
+];
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function dateToObsFilename(d) {
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}${pad2(d.getHours())}${pad2(d.getMinutes())}00.000`;
+}
+
+function parseObsFilenameToDate(file) {
+  const m = String(file || "").match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0);
+}
+
+function parseDateTimeInput(str) {
+  const m = String(str || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0);
+}
+
+function buildRollingObsFiles(endDate, count = 24, stepHours = 1) {
+  const base = new Date(endDate.getTime());
+  base.setMinutes(0, 0, 0);
+  const files = [];
+  for (let i = count - 1; i >= 0; i--) {
+    files.push(dateToObsFilename(new Date(base.getTime() - i * stepHours * 3600 * 1000)));
+  }
+  return files;
+}
+
 function defaultTimeRange() {
   const now = new Date();
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
@@ -33,6 +72,15 @@ export default {
   activate(ctx) {
     let shadowRoot = null;
     let lastReportText = "";
+    let activeWinId = null;
+
+    // Register CMA standard rainstorm palette into MICAPS-Web's shared COLORMAPS
+    if (ctx.palettes?.register) {
+      try {
+        ctx.palettes.register("LYQX_RAIN", LYQX_RAIN_STOPS);
+      } catch {}
+    }
+
     const state = {
       apiVersion: ctx.storage.get("apiVersion", "v2021"),
       statType: "rainsum",
@@ -40,6 +88,7 @@ export default {
       snowOption: "none",
       interpolate: false,
       nonZeroOnly: false,
+      rollingHours: null,
       ...defaultTimeRange(),
     };
 
@@ -48,13 +97,14 @@ export default {
       apiV2025Base: ctx.settings.get("apiV2025Base") || DEFAULT_API_V2025,
     });
 
-    async function fetchAndRender({ statType = state.statType, winId = null } = {}) {
+    async function fetchAndRender({ statType = state.statType, winId = null, silent = false } = {}) {
       state.statType = statType;
+      if (winId) activeWinId = winId;
       const cfg = TYPE_CONFIG[statType] || TYPE_CONFIG.rainsum;
       const statusEl = shadowRoot?.getElementById("lyqx-status");
       const btnQuery = shadowRoot?.getElementById("lyqx-query");
-      if (statusEl) statusEl.textContent = `正在查询 ${cfg.name} (${state.apiVersion})...`;
-      if (btnQuery) btnQuery.disabled = true;
+      if (statusEl && !silent) statusEl.textContent = `正在查询 ${cfg.name} (${state.apiVersion})...`;
+      if (btnQuery && !silent) btnQuery.disabled = true;
 
       try {
         const { apiV2021Base, apiV2025Base } = getApiBases();
@@ -106,25 +156,49 @@ export default {
             label: `${r.val}`,
           }));
 
+        const isWindType = statType === "windexmax" || statType === "windmax";
+        const effectiveColormap = statType === "rainsum" ? "LYQX_RAIN" : cfg.colormap;
+        const onStationClick = (feat) => {
+          const p = feat?.properties || {};
+          const windInfo = p.windLevel ? ` (${p.windLevel}级${p.dir !== null && p.dir !== undefined ? `, ${p.dir}°` : ""})` : "";
+          const timeInfo = p.occurTime ? ` @ ${p.occurTime}` : "";
+          const town = p.township ? ` ${p.township}` : "";
+          ctx.ui.toast("info", `${p.county || ""}${town} ${p.name || p.id}: ${p.val} ${cfg.unit}${windInfo}${timeInfo}`);
+        };
+
         ctx.layers.clearAll(winId);
         if (mapPoints.length > 0) {
-          ctx.layers.addPoints({
-            id: `aws-${statType}`,
-            name: `${state.cityFilter || "河南省"} ${cfg.name}`,
-            element: cfg.element,
-            colormap: cfg.colormap,
-            unit: cfg.shortUnit,
-            points: mapPoints,
-            radius: 6,
-            winId,
-            onFeatureClick: (feat) => {
-              const p = feat?.properties || {};
-              const windInfo = p.windLevel ? ` (${p.windLevel}级${p.dir !== null && p.dir !== undefined ? `, ${p.dir}°` : ""})` : "";
-              const timeInfo = p.occurTime ? ` @ ${p.occurTime}` : "";
-              const town = p.township ? ` ${p.township}` : "";
-              ctx.ui.toast("info", `${p.county || ""}${town} ${p.name || p.id}: ${p.val} ${cfg.unit}${windInfo}${timeInfo}`);
-            },
-          });
+          if (isWindType && typeof ctx.layers.addWindBarbs === "function") {
+            ctx.layers.addWindBarbs({
+              id: `aws-${statType}`,
+              name: `${state.cityFilter || "河南省"} ${cfg.name}`,
+              element: "WIND",
+              colormap: "WIND",
+              unit: cfg.shortUnit,
+              points: mapPoints.map((r) => ({
+                ...r,
+                speed: r.val,
+                dir: r.dir ?? 0,
+                label: `${round1(r.val)}`,
+              })),
+              showLabels: true,
+              colorBySpeed: true,
+              winId,
+              onFeatureClick: onStationClick,
+            });
+          } else {
+            ctx.layers.addPoints({
+              id: `aws-${statType}`,
+              name: `${state.cityFilter || "河南省"} ${cfg.name}`,
+              element: cfg.element,
+              colormap: effectiveColormap,
+              unit: cfg.shortUnit,
+              points: mapPoints,
+              radius: 6,
+              winId,
+              onFeatureClick: onStationClick,
+            });
+          }
 
           if (state.interpolate && mapPoints.length >= 3) {
             const gridData = ctx.layers.interpolatePointsToGrid(mapPoints, {
@@ -136,7 +210,7 @@ export default {
               id: `aws-${statType}-idw`,
               name: `${state.cityFilter || "河南省"} ${cfg.name} (IDW)`,
               element: cfg.element,
-              colormap: cfg.colormap,
+              colormap: effectiveColormap,
               gridData,
               render: { showFill: true, showLine: true, showLabels: true, opacity: 0.55 },
               winId,
@@ -162,7 +236,7 @@ export default {
         return { records, report };
       } catch (err) {
         if (statusEl) statusEl.textContent = `查询失败: ${err.message}`;
-        ctx.ui.toast("error", `区域站查询失败: ${err.message}`);
+        if (!silent) ctx.ui.toast("error", `区域站查询失败: ${err.message}`);
         throw err;
       } finally {
         if (btnQuery) btnQuery.disabled = false;
@@ -267,8 +341,14 @@ export default {
       typeEl?.addEventListener("change", () => { state.statType = typeEl.value; });
       scopeEl?.addEventListener("change", () => { state.cityFilter = scopeEl.value; });
       snowEl?.addEventListener("change", () => { state.snowOption = snowEl.value; });
-      beginEl?.addEventListener("change", () => { state.begin = beginEl.value.trim(); });
-      endEl?.addEventListener("change", () => { state.end = endEl.value.trim(); });
+      beginEl?.addEventListener("change", () => {
+        state.begin = beginEl.value.trim();
+        state.rollingHours = null;
+      });
+      endEl?.addEventListener("change", () => {
+        state.end = endEl.value.trim();
+        state.rollingHours = null;
+      });
       idwEl?.addEventListener("change", () => { state.interpolate = Boolean(idwEl.checked); });
       nonZeroEl?.addEventListener("change", () => { state.nonZeroOnly = Boolean(nonZeroEl.checked); });
 
@@ -279,6 +359,7 @@ export default {
             const def = defaultTimeRange();
             state.begin = def.begin;
             state.end = def.end;
+            state.rollingHours = null;
           } else {
             const hrs = Number(val) || 3;
             const now = new Date();
@@ -286,6 +367,7 @@ export default {
             const from = new Date(now.getTime() - hrs * 3600 * 1000);
             state.begin = formatDateTimeInput(from);
             state.end = formatDateTimeInput(now);
+            state.rollingHours = hrs;
           }
           if (beginEl) beginEl.value = state.begin;
           if (endEl) endEl.value = state.end;
@@ -329,10 +411,27 @@ export default {
       });
     }
 
+    // Subscribe to the workstation's 1-minute silent Auto-Refresh cycle for rolling windows
+    if (ctx.autoRefresh?.onTick) {
+      ctx.autoRefresh.onTick(async () => {
+        if (!state.rollingHours || ctx.layers.list(activeWinId).length === 0) return;
+        const now = new Date();
+        now.setSeconds(0, 0);
+        const from = new Date(now.getTime() - state.rollingHours * 3600 * 1000);
+        state.begin = formatDateTimeInput(from);
+        state.end = formatDateTimeInput(now);
+        const beginEl = shadowRoot?.getElementById("lyqx-begin");
+        const endEl = shadowRoot?.getElementById("lyqx-end");
+        if (beginEl) beginEl.value = state.begin;
+        if (endEl) endEl.value = state.end;
+        await fetchAndRender({ statType: state.statType, winId: activeWinId, silent: true }).catch(() => {});
+      });
+    }
+
     // Register quick-access presets under Preset Menu -> Plugins
     const quickPresets = [
       { id: "rainsum", name: "Luoyang AWS — Rainfall", name_zh: "洛阳区域站 — 累计雨量" },
-      { id: "windexmax", name: "Luoyang AWS — Gust Wind", name_zh: "洛阳区域站 — 极大风速" },
+      { id: "windexmax", name: "Luoyang AWS — Gust Wind", name_zh: "洛阳区域站 — 极大风速 (风羽)" },
       { id: "tempmax", name: "Luoyang AWS — Max Temp", name_zh: "洛阳区域站 — 最高气温" },
       { id: "tempmin", name: "Luoyang AWS — Min Temp", name_zh: "洛阳区域站 — 最低气温" },
     ];
@@ -345,9 +444,45 @@ export default {
         category: "Plugins",
         hasLevel: false,
         isObservation: true,
-        async onLoad({ winId }) {
-          await ensurePanelOpen(qp.id);
-          await fetchAndRender({ statType: qp.id, winId });
+        autoRefresh: true,
+        async onLoad({ winId, isTimeStep, obsTime, silent }) {
+          if (isTimeStep && obsTime) {
+            const targetEnd = parseObsFilenameToDate(obsTime);
+            const curBegin = parseDateTimeInput(state.begin);
+            const curEnd = parseDateTimeInput(state.end);
+            const spanMs = (curBegin && curEnd && curEnd > curBegin)
+              ? (curEnd.getTime() - curBegin.getTime())
+              : (24 * 3600 * 1000);
+            if (targetEnd) {
+              state.end = formatDateTimeInput(targetEnd);
+              state.begin = formatDateTimeInput(new Date(targetEnd.getTime() - spanMs));
+              const beginEl = shadowRoot?.getElementById("lyqx-begin");
+              const endEl = shadowRoot?.getElementById("lyqx-end");
+              if (beginEl) beginEl.value = state.begin;
+              if (endEl) endEl.value = state.end;
+            }
+          } else {
+            await ensurePanelOpen(qp.id);
+            const endDt = parseDateTimeInput(state.end) || new Date();
+            const files = buildRollingObsFiles(endDt, 24, 1);
+            ctx.timeline?.setObservationTimeline?.({
+              files,
+              currentFile: files[files.length - 1],
+              stepLength: 1,
+              title: qp.name_zh,
+              winId,
+            });
+          }
+          await fetchAndRender({ statType: qp.id, winId, silent });
+        },
+        async onAutoRefresh({ winId }) {
+          if (!state.rollingHours) return;
+          const now = new Date();
+          now.setSeconds(0, 0);
+          const from = new Date(now.getTime() - state.rollingHours * 3600 * 1000);
+          state.begin = formatDateTimeInput(from);
+          state.end = formatDateTimeInput(now);
+          await fetchAndRender({ statType: qp.id, winId, silent: true });
         },
       });
     }

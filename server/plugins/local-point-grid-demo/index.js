@@ -79,6 +79,34 @@ export default {
       },
     });
 
+    ctx.presets.register({
+      id: "sample-wind-barbs",
+      name: "Local Wind Barbs (CMA Metric)",
+      name_zh: "本地风羽站点 (风向杆)",
+      category: "Plugins",
+      hasLevel: false,
+      isObservation: true,
+      async onLoad({ winId }) {
+        const data = await ctx.http.localJson("sample_wind.json");
+        const list = Array.isArray(data?.points) ? data.points : [];
+        ctx.layers.addWindBarbs({
+          id: "wind-barbs",
+          name: data?.name || "Local Wind Barbs",
+          element: "WIND",
+          colormap: "WIND",
+          unit: "m/s",
+          points: list,
+          showLabels: true,
+          colorBySpeed: true,
+          winId,
+          onFeatureClick: (feat) => {
+            const p = feat?.properties || {};
+            ctx.ui.toast("info", `${p.name || "Station"}: ${p.speed} m/s (${p.dir}°)`);
+          },
+        });
+      },
+    });
+
     // Helper exposed so Plugin Manager -> "Open Panel" wires up panel events
     this._bindPanel = async () => {
       panelApi = await ctx.ui.mountPanel();

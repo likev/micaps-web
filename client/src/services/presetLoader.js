@@ -1088,7 +1088,13 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           period: curPeriod,
           level: targetLevel,
           obsTime: win?.obsTime || null,
+          cycle: win?.forecastCycle || null,
+          stepLength: win?.stepLength ?? null,
           isTimeStep,
+          isReload,
+          isAutoRefresh: Boolean(options?.isAutoRefresh),
+          preserveVisibility,
+          silent: Boolean(options?.silent),
         });
       }
   };

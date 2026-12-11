@@ -47,16 +47,29 @@ const grid = await ctx.http.proxyJson("http://127.0.0.1:5000/api/grid");
 ctx.layers.addGrid({ id: "g", name: "Local Grid", element: "TMP", gridData: grid });
 ```
 
-## Supported Formats
+## Supported Layer Primitives (`ctx.layers`)
 
-- **Point list (`ctx.layers.addPoints`)**: `[{ lon: 116.4, lat: 39.9, val: 12.4, name?: "Beijing" }, ...]`
+- **Point list (`ctx.layers.addPoints`)**: `[{ lon: 116.4, lat: 39.9, val: 12.4, name?: "Beijing" }, ...]` — live Palette, Plot Scale, Labels & Opacity controls in `LayersPanel`.
   - Optional IDW contouring: `ctx.layers.interpolatePointsToGrid(points)` → `ctx.layers.addGrid(...)`
+- **CMA Metric Wind Barbs (`ctx.layers.addWindBarbs`)**: `[{ lon, lat, speed, dir, name? }, ...]` (or `{ lon, lat, u, v }`) rendered on Canvas 2D with native CMA metric barbs, speed coloring, legend, live Palette / Plot Scale / Labels controls, and click inspection.
+- **Native WMO/CMA Station Plots (`ctx.layers.addStations`)**: renders `{ lon, lat, temp, dewpoint, wind_speed, wind_dir, rain, pressure, ... }[]` or GeoJSON through MICAPS-Web's full station renderer (`StationFilter`, `Plot Scale`, wind barbs).
 - **2D Grid (`ctx.layers.addGrid`)**:
-  - Simplified: `{ lons: [...], lats: [...], values: number[][] }`
+  - Simplified: `{ lons: [...], lats: [...], values: number[][] }` (or `{ lons, lats, u, v }` with `isWind: true` for streamlines & grid wind barbs)
   - Or native MICAPS grid: `{ header: { start_lon, end_lon, start_lat, end_lat, dx, dy, n_lon, n_lat }, values: number[][] }`
 - **GeoJSON (`ctx.layers.addGeoJSON`)**: standard GeoJSON `FeatureCollection` (`circle`, `line`, `fill`, `symbol`).
 - **Image Overlay (`ctx.layers.addImageOverlay`)** & **XYZ/WMS Tiles (`ctx.layers.addTileLayer`)**.
+- **Live Restyle (`ctx.layers.setConfig(layerId, { colormap, palettePath, plotScale, showLabels, opacity })`)**.
 
-## Starter Template
+## Workstation Integration APIs (`v1.1`)
 
-See `server/plugins/local-point-grid-demo/` for a complete working example.
+- **Palettes (`ctx.palettes`)**: `list()`, `get(name)`, `register(name, stops)`, `loadXml(palettePath, registerAs?)`, `getColor(val, colormap, min, max)`.
+- **Timeline (`ctx.timeline`)**: `getState()`, `onChange(cb)`, `setObservationTimeline({ files, currentFile, stepLength, title })`, `setForecastTimeline({ cycles, currentCycle, periods, period, stepLength, title })`.
+- **Auto-Refresh (`ctx.autoRefresh` & Preset Hooks)**:
+  - Subscribe to the 1-minute silent StatusBar Auto-Refresh cycle (automatically paused during playback, History Mode, or hidden tab): `ctx.autoRefresh.onTick(cb)` / `ctx.autoRefresh.isEnabled()`.
+  - Preset-level polling: pass `autoRefresh: true`, optional `checkLatest(req) => { hasUpdate, latestFile? }`, and optional `onAutoRefresh(req)` into `ctx.presets.register(...)`.
+- **Theme Sync (`ctx.ui`)**: `getTheme()`, `onThemeChange(cb)` (panel host automatically sets `data-theme`).
+
+## Starter Templates
+
+- `server/plugins/local-point-grid-demo/`: Local points, 2D grid, and CMA wind barbs starter plugin.
+- `server/plugins/lyqx-rain-service/`: Regional AWS query plugin demonstrating wind barbs, custom rainstorm palette, timeline stepping, and rolling auto-refresh.

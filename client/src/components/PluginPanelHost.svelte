@@ -1,5 +1,8 @@
 <script>
   import { pluginState } from "../plugins/pluginRegistry.svelte.js";
+  import { getGlobalTheme } from "../lib/stores/theme.svelte.js";
+
+  let currentTheme = $derived(getGlobalTheme());
 
   let positions = $state({});
   let dragState = null;
@@ -106,6 +109,7 @@
         style:width="{panel.width || 340}px"
         style:max-height="min(calc(100vh - 165px), {Math.max(220, panel.height || 420)}px)"
         data-plugin-id={panel.pluginId}
+        data-theme={currentTheme}
       >
         <header
           class="plugin-panel-header"

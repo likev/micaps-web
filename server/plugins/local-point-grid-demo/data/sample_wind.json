@@ -1,0 +1,17 @@
+{
+  "name": "Sample China Surface Wind Barbs",
+  "element": "WIND",
+  "unit": "m/s",
+  "points": [
+    { "name": "Beijing", "lon": 116.47, "lat": 39.80, "speed": 12.4, "dir": 315 },
+    { "name": "Tianjin", "lon": 117.07, "lat": 39.08, "speed": 14.8, "dir": 330 },
+    { "name": "Zhengzhou", "lon": 113.65, "lat": 34.72, "speed": 9.6, "dir": 290 },
+    { "name": "Luoyang", "lon": 112.45, "lat": 34.62, "speed": 16.2, "dir": 300 },
+    { "name": "Xi'an", "lon": 108.93, "lat": 34.30, "speed": 7.4, "dir": 265 },
+    { "name": "Shanghai", "lon": 121.45, "lat": 31.40, "speed": 18.5, "dir": 45 },
+    { "name": "Wuhan", "lon": 114.13, "lat": 30.62, "speed": 11.2, "dir": 15 },
+    { "name": "Chengdu", "lon": 104.02, "lat": 30.67, "speed": 4.2, "dir": 180 },
+    { "name": "Guangzhou", "lon": 113.33, "lat": 23.17, "speed": 22.0, "dir": 120 },
+    { "name": "Shenyang", "lon": 123.45, "lat": 41.77, "speed": 15.0, "dir": 350 }
+  ]
+}

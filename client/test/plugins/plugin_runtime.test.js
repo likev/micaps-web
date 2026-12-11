@@ -275,6 +275,7 @@ describe("MICAPS-Web Plugin Subsystem Runtime", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(demoDir, "plugin.json"), "utf8"));
     const samplePoints = JSON.parse(fs.readFileSync(path.join(demoDir, "data/sample_points.json"), "utf8"));
     const sampleGrid = JSON.parse(fs.readFileSync(path.join(demoDir, "data/sample_grid.json"), "utf8"));
+    const sampleWind = JSON.parse(fs.readFileSync(path.join(demoDir, "data/sample_wind.json"), "utf8"));
     const demoMod = await import(path.join(demoDir, "index.js"));
 
     globalThis.fetch = async (url) => {
@@ -293,6 +294,7 @@ describe("MICAPS-Web Plugin Subsystem Runtime", () => {
       }
       if (u.endsWith("/data/sample_points.json")) return makeResponse(samplePoints);
       if (u.endsWith("/data/sample_grid.json")) return makeResponse(sampleGrid);
+      if (u.endsWith("/data/sample_wind.json")) return makeResponse(sampleWind);
       return makeResponse({}, 404);
     };
 
@@ -309,6 +311,7 @@ describe("MICAPS-Web Plugin Subsystem Runtime", () => {
     expect(presets.map((p) => p.id)).toEqual([
       "plugin:local-point-grid-demo:sample-points",
       "plugin:local-point-grid-demo:sample-grid",
+      "plugin:local-point-grid-demo:sample-wind-barbs",
     ]);
 
     // Execute sample-points preset
@@ -322,5 +325,11 @@ describe("MICAPS-Web Plugin Subsystem Runtime", () => {
     expect(gridLayer.type).toBe("contour");
     expect(gridLayer.gridData.header.n_lon).toBe(9);
     expect(gridLayer.gridData.header.n_lat).toBe(9);
+
+    // Execute sample-wind-barbs preset -> CMA metric wind barbs rendered!
+    await executePluginPreset(presets[2], { winId: win.id });
+    const wbLayer = getLayersForWindow(win).find((l) => l.id === "plugin-local-point-grid-demo-wind-barbs");
+    expect(wbLayer).toBeTruthy();
+    expect(wbLayer.type).toBe("plugin-wind-barbs");
   });
 });
