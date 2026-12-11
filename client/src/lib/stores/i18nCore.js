@@ -1,6 +1,7 @@
 // i18nCore.js - Pure JavaScript internationalization (en/zh) core store and helpers
 import { CURRENT_CONFIG } from "../../config/presets.js";
 import { I18N_EXTRAS } from "./i18nExtras.js";
+import { resolveTitleTemplate } from "../../utils/titleTemplate.js";
 
 export const ALLOWED_LOCALES = ["en", "zh"];
 
@@ -143,49 +144,44 @@ export function localizeCategory(rawCategory, locale = activeLocale) {
 
 export const PRESET_TRANSLATIONS = {};
 [
-  ["composite-surface", "Surface Synoptic (Plots + SLP Isobars)", "地面综合天气形势 (站点填图与气压线)"], ["composite-upperair-500", "500 hPa Upper-Air Sounding", "500 hPa 高空探空综合图"],
-  ["composite-tlogp", "T-lnP Sounding Analysis (TlogP)", "T-lnP 探空分析图"], ["composite-500hpa", "500hPa Composite (HGT + RH + WIND)", "500hPa 综合分析 (高度+湿度+风场)"],
-  ["multi-model-rain12", "ECMWF Rain12", "ECMWF 12小时降水"], ["composite-850hpa", "850hPa Low-Level Jet (HGT + TMP + WIND)", "850hPa 低空急流 (高度+气温+风场)"],
-  ["composite-200hpa", "200hPa Jet Stream (HGT + WIND)", "200hPa 高空急流 (高度+风场)"], ["composite-ecmwf-slp", "ECMWF Sea Level Pressure (SLP)", "ECMWF 海平面气压场"],
-  ["composite-ecmwf-t2m", "ECMWF 2m Temperature (T2m)", "ECMWF 2米气温"], ["composite-ec-timeheight", "EC Time-Height Profile (RH+T+VVEL+Wind)", "ECMWF 时间-高度剖面 (RH+T+VVEL+Wind)"],
-  ["composite-ec-lineheight", "EC Line-Height Cross-Section (RH+T+VVEL+Wind)", "ECMWF 空间剖面 (RH+T+VVEL+Wind)"], ["composite-ec-hovmoller", "EC Time-Line Hovmoller (RH+T+VVEL+Wind @ level)", "ECMWF 纬度-时间 Hovmöller (RH+T+VVEL+Wind)"],
+  ["composite-surface", "Surface Synoptic (Plots + SLP Isobars)", "地面综合天气形势 (站点填图与气压线)"], ["composite-upperair-500", "{level: 500 hPa} Upper-Air Sounding", "{level: 500 hPa} 高空探空综合图"],
+  ["composite-tlogp", "T-lnP Sounding Analysis (TlogP)", "T-lnP 探空分析图"], ["composite-500hpa", "{model-name: ECMWF_HR} {level: 500hPa} Composite (HGT + RH + WIND)", "{model-name: ECMWF_HR} {level: 500hPa} 综合分析 (高度+湿度+风场)"],
+  ["multi-model-rain12", "{model-name: ECMWF_HR} Rain12", "{model-name: ECMWF_HR} 12小时降水"], ["composite-850hpa", "{model-name: ECMWF_HR} {level: 850hPa} Low-Level Jet (HGT + TMP + WIND)", "{model-name: ECMWF_HR} {level: 850hPa} 低空急流 (高度+气温+风场)"],
+  ["composite-200hpa", "{model-name: ECMWF_HR} {level: 200hPa} Jet Stream (HGT + WIND)", "{model-name: ECMWF_HR} {level: 200hPa} 高空急流 (高度+风场)"], ["composite-ecmwf-slp", "{model-name: ECMWF_HR} Sea Level Pressure (SLP)", "{model-name: ECMWF_HR} 海平面气压场"],
+  ["composite-ecmwf-t2m", "{model-name: ECMWF_HR} 2m Temperature (T2m)", "{model-name: ECMWF_HR} 2米气温"], ["composite-ec-timeheight", "{model-name: ECMWF_HR} Time-Height Profile (RH+T+VVEL+Wind)", "{model-name: ECMWF_HR} 时间-高度剖面 (RH+T+VVEL+Wind)"],
+  ["composite-ec-lineheight", "{model-name: ECMWF_HR} Line-Height Cross-Section (RH+T+VVEL+Wind)", "{model-name: ECMWF_HR} 空间剖面 (RH+T+VVEL+Wind)"], ["composite-ec-hovmoller", "{model-name: ECMWF_HR} Time-Line Hovmoller (RH+T+VVEL+Wind @ level)", "{model-name: ECMWF_HR} 纬度-时间 Hovmöller (RH+T+VVEL+Wind)"],
   ["composite-convective-nowcast", "Convective Nowcast (Multi-Cadence)", "强对流短临多频次预警"], ["composite-radar-motion-compare", "Surface Motion Compare (T0 vs T-30m)", "雷达回波动态外推对比 (T0 vs T-30m)"],
-  ["composite-derived-stability", "NWP Derived Stability & Severe Indices (ECMWF)", "ECMWF 对流不稳定与强天气指数"], ["composite-upperair-derived", "Sounding Derived Multi-Level Analysis", "探空多层物理量诊断"],
+  ["composite-derived-stability", "{model-name: ECMWF_HR} Derived Stability & Severe Indices", "{model-name: ECMWF_HR} 对流不稳定与强天气指数"], ["composite-upperair-derived", "Sounding Derived Multi-Level Analysis", "探空多层物理量诊断"],
   ["derived-sounding-k-index", "Sounding Derived K-Index", "探空推算 K指数"], ["derived-sounding-showalter", "Sounding Derived Showalter Index", "探空推算 沙氏指数 (SI)"],
   ["derived-sounding-lifted", "Sounding Derived Lifted Index", "探空推算 抬升指数 (LI)"], ["derived-sounding-sweat", "Sounding Derived SWEAT Index", "探空推算 强天气威胁指数 (SWEAT)"],
   ["derived-sounding-tt", "Sounding Derived Total Totals TT", "探空推算 总全指数 (TT)"], ["derived-sounding-shear", "Sounding Derived Vertical Wind Shear", "探空推算 垂直风切变"],
   ["derived-sounding-thickness", "Sounding Derived 1000-500hPa Thickness", "探空推算 1000-500hPa 厚度"], ["derived-sounding-t850-500", "Sounding Derived T850-500 Difference", "探空推算 850-500hPa 温差"],
-  ["derived-ecmwf-k-index", "Derived K-Index (ECMWF)", "ECMWF 推算 K指数"], ["derived-ecmwf-showalter", "Derived Showalter Index (ECMWF)", "ECMWF 推算 沙氏指数 (SI)"],
-  ["derived-ecmwf-lifted", "Derived Lifted Index (ECMWF)", "ECMWF 推算 抬升指数 (LI)"], ["derived-ecmwf-sweat", "Derived SWEAT Index (ECMWF)", "ECMWF 推算 强天气威胁指数 (SWEAT)"],
-  ["derived-ecmwf-tt", "Derived Total Totals TT (ECMWF)", "ECMWF 推算 总全指数 (TT)"], ["derived-ecmwf-shear", "Derived Vertical Wind Shear (ECMWF)", "ECMWF 推算 垂直风切变"],
-  ["derived-ecmwf-thickness", "Derived 1000-500hPa Thickness (ECMWF)", "ECMWF 推算 1000-500hPa 厚度"], ["derived-ecmwf-t850-500", "Derived T850-500 Lapse Rate (ECMWF)", "ECMWF 推算 850-500hPa 温差"],
+  ["derived-ecmwf-k-index", "{model-name: ECMWF_HR} Derived K-Index", "{model-name: ECMWF_HR} 推算 K指数"], ["derived-ecmwf-showalter", "{model-name: ECMWF_HR} Derived Showalter Index", "{model-name: ECMWF_HR} 推算 沙氏指数 (SI)"],
+  ["derived-ecmwf-lifted", "{model-name: ECMWF_HR} Derived Lifted Index", "{model-name: ECMWF_HR} 推算 抬升指数 (LI)"], ["derived-ecmwf-sweat", "{model-name: ECMWF_HR} Derived SWEAT Index", "{model-name: ECMWF_HR} 推算 强天气威胁指数 (SWEAT)"],
+  ["derived-ecmwf-tt", "{model-name: ECMWF_HR} Derived Total Totals TT", "{model-name: ECMWF_HR} 推算 总全指数 (TT)"], ["derived-ecmwf-shear", "{model-name: ECMWF_HR} Derived Vertical Wind Shear", "{model-name: ECMWF_HR} 推算 垂直风切变"],
+  ["derived-ecmwf-thickness", "{model-name: ECMWF_HR} Derived 1000-500hPa Thickness", "{model-name: ECMWF_HR} 推算 1000-500hPa 厚度"], ["derived-ecmwf-t850-500", "{model-name: ECMWF_HR} Derived T850-500 Lapse Rate", "{model-name: ECMWF_HR} 推算 850-500hPa 温差"],
   ["obs-surface-t-var-24h", "Surface Station 24h Temperature Variation", "地面站点 24小时变温"], ["obs-surface-t-var-48h", "Surface Station 48h Temperature Variation", "地面站点 48小时变温"],
   ["obs-surface-slp-var-24h", "Surface Station 24h SLP Variation", "地面站点 24小时变压"], ["obs-surface-slp-var-48h", "Surface Station 48h SLP Variation", "地面站点 48小时变压"],
-  ["obs-upperair-850-t-var-24h", "850hPa Sounding 24h Temperature Variation", "850hPa 探空 24小时变温"], ["obs-upperair-850-t-var-48h", "850hPa Sounding 48h Temperature Variation", "850hPa 探空 48小时变温"],
-  ["derived-ecmwf-sfc-t-var-24h", "ECMWF Surface 24h Temperature Variation", "ECMWF 地面 24小时变温"], ["derived-ecmwf-sfc-t-var-48h", "ECMWF Surface 48h Temperature Variation", "ECMWF 地面 48小时变温"],
-  ["derived-ecmwf-850-t-var-24h", "ECMWF 850hPa 24h Temperature Variation", "ECMWF 850hPa 24小时变温"], ["derived-ecmwf-850-t-var-48h", "ECMWF 850hPa 48h Temperature Variation", "ECMWF 850hPa 48小时变温"],
-  ["derived-ecmwf-slp-var-24h", "ECMWF 24h Sea Level Pressure Variation", "ECMWF 24小时变压"], ["derived-ecmwf-slp-var-48h", "ECMWF 48h Sea Level Pressure Variation", "ECMWF 48小时变压"],
+  ["obs-upperair-850-t-var-24h", "{level: 850hPa} Sounding 24h Temperature Variation", "{level: 850hPa} 探空 24小时变温"], ["obs-upperair-850-t-var-48h", "{level: 850hPa} Sounding 48h Temperature Variation", "{level: 850hPa} 探空 48小时变温"],
+  ["derived-ecmwf-sfc-t-var-24h", "{model-name: ECMWF_HR} Surface 24h Temperature Variation", "{model-name: ECMWF_HR} 地面 24小时变温"], ["derived-ecmwf-sfc-t-var-48h", "{model-name: ECMWF_HR} Surface 48h Temperature Variation", "{model-name: ECMWF_HR} 地面 48小时变温"],
+  ["derived-ecmwf-850-t-var-24h", "{model-name: ECMWF_HR} {level: 850hPa} 24h Temperature Variation", "{model-name: ECMWF_HR} {level: 850hPa} 24小时变温"], ["derived-ecmwf-850-t-var-48h", "{model-name: ECMWF_HR} {level: 850hPa} 48h Temperature Variation", "{model-name: ECMWF_HR} {level: 850hPa} 48小时变温"],
+  ["derived-ecmwf-slp-var-24h", "{model-name: ECMWF_HR} 24h Sea Level Pressure Variation", "{model-name: ECMWF_HR} 24小时变压"], ["derived-ecmwf-slp-var-48h", "{model-name: ECMWF_HR} 48h Sea Level Pressure Variation", "{model-name: ECMWF_HR} 48小时变压"],
   ["recipe-surface-variation-24h", "Surface 24h Synoptic Variation (T-var + SLP-var)", "地面 24小时综合变压变温"], ["recipe-surface-variation-48h", "Surface 48h Synoptic Variation (T-var + SLP-var)", "地面 48小时综合变压变温"],
-  ["recipe-nwp-variation-24h", "NWP 24h Synoptic Variation (ECMWF 850 T-var + SLP-var)", "数值预报 24小时综合变压变温 (ECMWF 850)"], ["recipe-nwp-variation-48h", "NWP 48h Synoptic Variation (ECMWF 850 T-var + SLP-var)", "数值预报 48小时综合变压变温 (ECMWF 850)"],
+  ["recipe-nwp-variation-24h", "{model-name: ECMWF_HR} 24h Synoptic Variation (850 T-var + SLP-var)", "{model-name: ECMWF_HR} 24小时综合变压变温 (850)"], ["recipe-nwp-variation-48h", "{model-name: ECMWF_HR} 48h Synoptic Variation (850 T-var + SLP-var)", "{model-name: ECMWF_HR} 48小时综合变压变温 (850)"],
 ].forEach(([id, en, zh]) => {
   PRESET_TRANSLATIONS[id] = { en, zh };
   PRESET_TRANSLATIONS[en] = { en, zh };
 });
 
-export function localizeEntityName(entity, locale = activeLocale) {
+export function getRawLocalizedEntityName(entity, locale = activeLocale) {
   if (!entity) return "";
   if (typeof entity === "string") {
     const trimmed = entity.trim();
-    if (CATEGORY_TRANSLATIONS[trimmed]) {
-      return CATEGORY_TRANSLATIONS[trimmed][locale] || trimmed;
-    }
-    if (PRESET_TRANSLATIONS[trimmed]) {
-      return PRESET_TRANSLATIONS[trimmed][locale] || PRESET_TRANSLATIONS[trimmed].en;
-    }
+    if (CATEGORY_TRANSLATIONS[trimmed]) return CATEGORY_TRANSLATIONS[trimmed][locale] || trimmed;
+    if (PRESET_TRANSLATIONS[trimmed]) return PRESET_TRANSLATIONS[trimmed][locale] || PRESET_TRANSLATIONS[trimmed].en;
     const { en, zh } = splitBilingualString(trimmed);
     return locale === "zh" ? zh : en;
   }
-
   if (locale === "zh") {
     if (entity.name_zh) return entity.name_zh;
     if (entity.id && PRESET_TRANSLATIONS[entity.id]) return PRESET_TRANSLATIONS[entity.id].zh;
@@ -197,13 +193,22 @@ export function localizeEntityName(entity, locale = activeLocale) {
     if (entity.name && PRESET_TRANSLATIONS[entity.name]) return PRESET_TRANSLATIONS[entity.name].en;
     if (entity.category_en && !entity.name) return entity.category_en;
   }
-
   const raw = (locale === "en" && entity.shortName && !/[\u4e00-\u9fa5]/.test(entity.shortName))
     ? (entity.name || entity.shortName)
     : (entity.name || entity.title || entity.id || "");
-
   const { en, zh } = splitBilingualString(raw);
   return locale === "zh" ? zh : en;
+}
+
+export function localizeEntityName(entity, locale = activeLocale, context = null) {
+  const raw = getRawLocalizedEntityName(entity, locale);
+  if (!raw) return "";
+  if (typeof entity === "object" && entity !== null) {
+    const model = context?.model !== undefined ? context.model : entity.model;
+    const level = context?.level !== undefined ? context.level : entity.level;
+    return resolveTitleTemplate(raw, { model, level, entity });
+  }
+  return resolveTitleTemplate(raw, context || {});
 }
 
 export const BADGE_TRANSLATIONS = Object.fromEntries(
@@ -555,16 +560,9 @@ export const UI_STRINGS = {
 };
 
 export function translateUI(key, paramsOrLocale = {}, maybeLocale = null) {
-  let params = {};
-  let locale = null;
-  if (typeof paramsOrLocale === "string") {
-    locale = paramsOrLocale;
-    params = {};
-  } else {
-    params = paramsOrLocale || {};
-    locale = maybeLocale;
-  }
-  const normLocale = normalizeLocale(locale || activeLocale);
+  const isStr = typeof paramsOrLocale === "string";
+  const params = isStr ? {} : (paramsOrLocale || {});
+  const normLocale = normalizeLocale((isStr ? paramsOrLocale : maybeLocale) || activeLocale);
   const entry = UI_STRINGS[key];
   let text = entry ? (entry[normLocale] || entry.en || key) : key;
   if (params && typeof params === "object") {
@@ -574,5 +572,4 @@ export function translateUI(key, paramsOrLocale = {}, maybeLocale = null) {
   }
   return text;
 }
-
 export const t = translateUI;

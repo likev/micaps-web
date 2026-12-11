@@ -926,6 +926,14 @@ export function applyAutoAllocation(tab, mode = "level", baseWin = null) {
       if (isMultiChanSat && typeof win.obsTime === "string" && /^C\d{3}_/i.test(win.obsTime)) {
         win.obsTime = `C${String(win.level).padStart(3, "0")}_${win.obsTime.replace(/^C\d{3}_/i, "")}`;
       }
+      if (win.activeGroup && Array.isArray(win.activeGroup.datasetGroups)) {
+        const focusedId = win.activeGroup.focusedGroupId || win.focusedGroupId;
+        for (const dg of win.activeGroup.datasetGroups) {
+          if (dg && dg.hasLevel !== false && (!win.activeGroup.isOverlay || dg.id === focusedId)) {
+            dg.level = win.level;
+          }
+        }
+      }
     } else if (mode === "model") {
       const eligibleModels = getEligibleModelsForAllocation(win0, baseLevel, DEFAULT_MODELS);
       win.model = eligibleModels[i % eligibleModels.length];
@@ -968,6 +976,13 @@ export function applyAutoAllocation(tab, mode = "level", baseWin = null) {
               if (baseM && baseM !== oldM) {
                 l.name = l.name.replaceAll(baseM, win.model);
               }
+            }
+          }
+        }
+        if (Array.isArray(win.activeGroup.datasetGroups)) {
+          for (const dg of win.activeGroup.datasetGroups) {
+            if (dg && !dg.isObservation) {
+              dg.model = win.model;
             }
           }
         }

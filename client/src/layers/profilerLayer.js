@@ -314,6 +314,7 @@ export async function loadProfilerLayer(map, layer = {}, win = null) {
     type: "profiler",
     model: "WIND_PROFILER",
     element: product,
+    groupId: layer.groupId || layer._sourceGroupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
     product,
     stationId,
     visible: isVisible,

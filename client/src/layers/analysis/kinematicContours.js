@@ -61,6 +61,7 @@ export function analyzeKinematicContours({
         model: isSounding ? "UPPER_AIR" : "SURFACE",
         level: numLvl,
         derivedFrom: options.derivedFrom || (isSounding ? `upperair-obs-${numLvl}` : "surface-obs"),
+        groupId: options.groupId || options._sourceGroupId || undefined,
         file: effectiveObsTime,
         obsTime: effectiveObsTime,
         visible: false,
@@ -198,6 +199,7 @@ export function analyzeKinematicContours({
       file: options.file || options.obsTime || win?.obsTime || null,
       obsTime: options.obsTime || options.file || win?.obsTime || null,
       visible: options.visible !== false,
+      groupId: options.groupId || options._sourceGroupId || undefined,
       colormap,
       gridData: {
         header: {

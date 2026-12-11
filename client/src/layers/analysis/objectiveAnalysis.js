@@ -313,6 +313,7 @@ export function buildContourLayerMeta({ layerId, name, element, model, level, de
     model,
     level,
     derivedFrom,
+    groupId: options.groupId || options._sourceGroupId || undefined,
     path: options.path || undefined,
     file: options.file || options.obsTime || null,
     obsTime: options.obsTime || options.file || null,

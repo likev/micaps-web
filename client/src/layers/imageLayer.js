@@ -233,6 +233,7 @@ export async function loadImageLayer(map, layer, win = null) {
         type: "image",
         model: layer.model || "SATELLITE",
         element: layer.element || "DUST",
+        groupId: layer.groupId || layer._sourceGroupId || targetWin?.activeGroup?.focusedGroupId || targetWin?.activeGroup?.id || null,
         path: layer.path,
         file,
         visible: layer.visible !== false,

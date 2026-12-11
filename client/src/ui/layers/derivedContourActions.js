@@ -10,6 +10,7 @@ import {
   triggerVortDivOverlay,
 } from "../../services/overlayTriggers.js";
 import { setCachedWindGrid } from "../../utils/windGridCache.js";
+import { getLayerGroupId } from "../../lib/services/appWorkflow.js";
 
 function syncDerivedLayerToWindowPreset(activeGroup, layerEntry) {
   if (!activeGroup || !Array.isArray(activeGroup.layers) || !layerEntry) return;
@@ -84,6 +85,12 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
     (!layer?.model && winObj?.model === "UPPER_AIR");
 
   const activeGroup = winObj?.activeGroup || appState.get("activeGroup");
+  const parentGroupId =
+    getLayerGroupId(layer, activeGroup, getLayersForWindow(winObj)) ||
+    layer?.groupId ||
+    layer?._sourceGroupId ||
+    activeGroup?.focusedGroupId ||
+    activeGroup?.id;
 
   if (isStation && isSurface) {
     const is48 = normVal.includes("48");
@@ -130,6 +137,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         layerId: liveLayerId,
         lineColor: defaultColor,
         derivedFrom,
+        groupId: parentGroupId,
         path: virtualPath,
         colormap,
         showFill: false,
@@ -142,6 +150,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
     const renderedLayer = getLayersForWindow(winObj).find((l) => l.id === liveLayerId);
     if (renderedLayer) {
       renderedLayer.path = virtualPath;
+      if (parentGroupId) renderedLayer.groupId = parentGroupId;
     }
 
     if (res && activeGroup?.id) {
@@ -153,6 +162,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         path: virtualPath,
         type: "contour",
         derivedFrom,
+        groupId: parentGroupId,
         render: {
           showFill: false,
           showLine: true,
@@ -161,7 +171,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
           colormap,
         },
       };
-      upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+      upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
       syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
     }
     return;
@@ -235,6 +245,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         layerId: liveLayerId,
         lineColor: defaultColor,
         derivedFrom,
+        groupId: parentGroupId,
         path: virtualPath,
         colormap,
         showFill: Boolean(cfg.showFill),
@@ -247,6 +258,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
     const renderedLayer = getLayersForWindow(winObj).find((l) => l.id === liveLayerId);
     if (renderedLayer) {
       renderedLayer.path = virtualPath;
+      if (parentGroupId) renderedLayer.groupId = parentGroupId;
     }
 
     if (res && activeGroup?.id) {
@@ -259,6 +271,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         path: virtualPath,
         type: "contour",
         derivedFrom,
+        groupId: parentGroupId,
         render: {
           showFill: Boolean(cfg.showFill),
           showLine: true,
@@ -267,7 +280,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
           colormap,
         },
       };
-      upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+      upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
       syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
     }
     return;
@@ -327,6 +340,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
       path: virtualPath,
       colormap,
       derivedFrom,
+      groupId: parentGroupId,
     },
     winObj
   );
@@ -341,6 +355,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
       path: virtualPath,
       type: "contour",
       derivedFrom,
+      groupId: parentGroupId,
       render: {
         colormap,
         lineColor: isSLP ? "#58a6ff" : "#f85149",
@@ -352,7 +367,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         smoothIterations: 2,
       },
     };
-    upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+    upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
     syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
   }
 }
@@ -390,6 +405,12 @@ export function handleAddContourAction(map, layer, value, winObj) {
 
     const activeGroup = winObj?.activeGroup || appState.get("activeGroup");
     const derivedFrom = layer?.id || "wind";
+    const parentGroupId =
+      getLayerGroupId(layer, activeGroup, getLayersForWindow(winObj)) ||
+      layer?.groupId ||
+      layer?._sourceGroupId ||
+      activeGroup?.focusedGroupId ||
+      activeGroup?.id;
     const elemName = elem === "VOR" ? "Relative Vorticity" : elem === "DIV" ? "Divergence" : "Wind Speed";
     const defaultColor = elem === "VOR" ? "#c678dd" : elem === "DIV" ? "#56d4dd" : "#58a6ff";
     const boldValues = elem === "VOR" ? [0, 10] : elem === "DIV" ? [0] : undefined;
@@ -400,6 +421,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
 
     if (existingLayer) {
       existingLayer.visible = true;
+      if (parentGroupId && !existingLayer.groupId) existingLayer.groupId = parentGroupId;
       if (!existingLayer.config) existingLayer.config = {};
       if (existingLayer.config.showLine === undefined) existingLayer.config.showLine = true;
       addOrUpdateLayer(existingLayer, winObj);
@@ -415,6 +437,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
         visible: true,
         removable: true,
         derivedFrom,
+        groupId: parentGroupId,
         colormap: elem,
         color: defaultColor,
         config: {
@@ -444,6 +467,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
         name: `${level ? `${level} hPa ` : ""}Derived ${elemName}`,
         type: "contour",
         derivedFrom,
+        groupId: parentGroupId,
         visible: true,
         render: {
           showFill: false,
@@ -459,7 +483,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
           opacity: 0.75,
         },
       };
-      upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+      upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
       syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
     }
     return;
@@ -487,8 +511,16 @@ export function handleAddContourAction(map, layer, value, winObj) {
           cfg?.defaultColor ||
           (elem === "TMP" ? "#f85149" : elem === "VOR" ? "#c678dd" : elem === "DIV" ? "#56d4dd" : "#58a6ff");
         const activeGroup = winObj?.activeGroup || appState.get("activeGroup");
-        const stnLayerInGroup = activeGroup?.layers?.find((l) => l.type === "station");
-        const derivedFrom = stnLayerInGroup?.id || layer?.id || `upperair-obs-${level}`;
+        const stnLayerInGroup =
+          activeGroup?.layers?.find((l) => l.type === "station" && l.model === "UPPER_AIR") ||
+          activeGroup?.layers?.find((l) => l.type === "station");
+        const derivedFrom = layer?.id || stnLayerInGroup?.id || `upperair-obs-${level}`;
+        const parentGroupId =
+          getLayerGroupId(layer, activeGroup, getLayersForWindow(winObj)) ||
+          stnLayerInGroup?.groupId ||
+          stnLayerInGroup?._sourceGroupId ||
+          activeGroup?.focusedGroupId ||
+          activeGroup?.id;
         const isDTD = elem === "DTD";
         const isKinematic = elem === "VOR" || elem === "DIV";
         const contourDefaults = isDTD
@@ -506,6 +538,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
             layerId: liveLayerId,
             lineColor: defaultColor,
             derivedFrom,
+            groupId: parentGroupId,
             ...contourDefaults,
           },
           winObj
@@ -525,6 +558,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
             name: `${level} hPa Derived ${cfg?.name || elem}`,
             type: "contour",
             derivedFrom,
+            groupId: parentGroupId,
             render: {
               showFill: false,
               showLine: !isDTD,
@@ -532,7 +566,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
               lineColor: defaultColor,
             },
           };
-          upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+          upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
           syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
         }
         if (isDTD) {
@@ -554,8 +588,17 @@ export function handleAddContourAction(map, layer, value, winObj) {
     import("../../layers/surfaceAnalysis.js").then(
       ({ analyzeAndRenderSurfaceContours, SURFACE_CONTOUR_CONFIGS }) => {
         const activeGroup = winObj?.activeGroup || appState.get("activeGroup");
-        const parentLayerId = layer?.id || activeGroup?.layers?.find((l) => l.type === "station")?.id || "surface-obs";
+        const surfaceStnLayer =
+          activeGroup?.layers?.find((l) => l.type === "station" && l.model === "SURFACE") ||
+          activeGroup?.layers?.find((l) => l.type === "station");
+        const parentLayerId = layer?.id || surfaceStnLayer?.id || "surface-obs";
         const derivedFrom = parentLayerId;
+        const parentGroupId =
+          getLayerGroupId(layer, activeGroup, getLayersForWindow(winObj)) ||
+          surfaceStnLayer?.groupId ||
+          surfaceStnLayer?._sourceGroupId ||
+          activeGroup?.focusedGroupId ||
+          activeGroup?.id;
         const isDefaultParent = !parentLayerId || parentLayerId === "surface-obs" || parentLayerId === "station-surface" || parentLayerId === "surface" || parentLayerId === "default";
         const liveLayerId = !isDefaultParent ? `contour-surface-${elem.toLowerCase()}-${parentLayerId}` : `contour-surface-${elem.toLowerCase()}`;
         const cfg = SURFACE_CONTOUR_CONFIGS?.[elem];
@@ -576,6 +619,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
             layerId: liveLayerId,
             lineColor: defaultColor,
             derivedFrom,
+            groupId: parentGroupId,
             ...contourDefaults,
           },
           winObj
@@ -594,6 +638,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
             name: `${layer?.name ? `${layer.name} ` : "Surface "}Derived ${cfg?.name || elem}`,
             type: "contour",
             derivedFrom,
+            groupId: parentGroupId,
             render: {
               showFill: false,
               showLine: !isDTD,
@@ -601,7 +646,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
               lineColor: defaultColor,
             },
           };
-          upsertDerivedLayerToPreset(activeGroup.id, derivedEntry);
+          upsertDerivedLayerToPreset(parentGroupId || activeGroup.id, derivedEntry);
           syncDerivedLayerToWindowPreset(activeGroup, derivedEntry);
         }
         if (isDTD) {

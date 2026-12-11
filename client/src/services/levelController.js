@@ -2,36 +2,88 @@
 import { getActiveWindow, updateWindowTitle } from "../ui/tabWindowManager.js";
 import { setNavBarLevel } from "../ui/navBar.js";
 import { appState } from "../store/appState.js";
-import { getLayersForWindow, addOrUpdateLayer } from "../ui/layerControl.js";
+import { getLayersForWindow, addOrUpdateLayer, removeLayer } from "../ui/layerControl.js";
 import { syncObservationTimeline } from "../utils/timelineSync.js";
 import { triggerVortDivOverlay } from "../ui/layerActions.js";
 import { schedulePrefetch } from "./prefetchService.js";
 import { clearAllWeatherLayersFromMap, loadPresetGroup } from "./presetLoader.js";
 import { loadObservationProduct } from "./derivedContours.js";
 import { loadWeatherField } from "./weatherLoader.js";
+import {
+  getFocusedDatasetGroup,
+  getLayerGroupId,
+  snapshotFocusedGroupState,
+} from "../lib/services/appWorkflow.js";
+import { removeContourLayer } from "../layers/contourLayer.js";
+import { removeRasterLayer } from "../layers/rasterLayer.js";
+import { removeStationLayer } from "../layers/stationLayer.js";
+import { stopWindAnimation, removeGridWindBarbs } from "../layers/windLayer.js";
+import { removeEventLayer } from "../layers/eventLayer.js";
+import { removeProfilerLayer } from "../layers/profilerLayer.js";
+import { removeImageLayer } from "../layers/imageLayer.js";
+import { removeLegend } from "../ui/legend.js";
+
+function removeFocusedGroupLiveLayers(map, win, layersToRemove = []) {
+  for (const l of layersToRemove) {
+    if (!l || l.type === "pmtiles" || String(l.id || "").startsWith("layer-pmtiles")) continue;
+    try {
+      if ((l.type === "contour" || l.type === "wind") && l.element) {
+        removeLegend(l.id || l.element, win);
+      }
+      if (l.type === "contour" || l.type === "wind") {
+        removeContourLayer(map, l.id);
+        removeRasterLayer(map, l.id);
+        if (l.type === "wind" || l.config?.showWind) stopWindAnimation(map);
+        if (l.type === "wind" || l.config?.showBarbs) removeGridWindBarbs(map);
+      } else if (l.type === "station") {
+        removeStationLayer(map, l.id);
+        if (l.config?.showStreamlines) stopWindAnimation(map);
+      } else if (l.type === "image") {
+        removeImageLayer(map, win, l.id);
+      } else if (l.type === "event") {
+        removeEventLayer(map, win, l.id);
+      } else if (l.type === "profiler") {
+        removeProfilerLayer(map, win, l.id);
+      }
+      if (l.id) removeLayer(l.id, win);
+    } catch (err) {
+      console.warn("[Level] Failed to remove focused-group layer before reload:", l.id, err);
+    }
+  }
+}
 
 export async function changeVerticalLevel(map, direction, explicitLevel = null, win = getActiveWindow()) {
   const activeGroup = win?.activeGroup;
-  if (activeGroup && !activeGroup.hasLevel) {
-    console.warn(`[Level] Current preset "${activeGroup.name}" does not have vertical levels.`);
+  const focusedDesc = activeGroup ? getFocusedDatasetGroup(win) : null;
+  const groupHasLevel = activeGroup
+    ? (focusedDesc ? focusedDesc.hasLevel !== false : activeGroup.hasLevel !== false)
+    : false;
+  if (activeGroup && !groupHasLevel) {
+    console.warn(`[Level] Current preset "${focusedDesc?.name || activeGroup.name}" does not have vertical levels.`);
     return;
   }
   // Note: line-profile Up/Down protection comes from hasLevel:false above + the
   // bootstrap onLevelStep swallow, not from a layer-type check here.
-  if (win && (win.model === "SURFACE" || win.level === 0) && !activeGroup?.hasLevel) {
+  if (win && (win.model === "SURFACE" || win.level === 0) && !groupHasLevel) {
     console.warn("[Level] Surface observations do not have vertical levels.");
     return;
   }
 
-  const levels = Array.isArray(activeGroup?.levels) && activeGroup.levels.length > 0
-    ? activeGroup.levels
-    : [1000, 925, 850, 700, 500, 400, 300, 200, 100];
+  const levels =
+    Array.isArray(focusedDesc?.levels) && focusedDesc.levels.length > 0
+      ? focusedDesc.levels
+      : (Array.isArray(activeGroup?.levels) && activeGroup.levels.length > 0
+          ? activeGroup.levels
+          : [1000, 925, 850, 700, 500, 400, 300, 200, 100]);
   let targetLevel = explicitLevel;
 
   if (targetLevel === null) {
-    const curLevel = win?.level !== undefined && win?.level !== null ? win.level : levels[0];
+    const curLevel =
+      focusedDesc?.level !== undefined && focusedDesc?.level !== null
+        ? focusedDesc.level
+        : (win?.level !== undefined && win?.level !== null ? win.level : levels[0]);
     let idx = levels.findIndex((x) => String(x) === String(curLevel));
-    if (idx === -1) idx = levels.findIndex((x) => String(x) === String(activeGroup?.defaultLevel));
+    if (idx === -1) idx = levels.findIndex((x) => String(x) === String(focusedDesc?.defaultLevel ?? activeGroup?.defaultLevel));
     if (idx === -1) idx = 0;
 
     let newIdx = idx + direction;
@@ -52,6 +104,9 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
 
   console.log(`[Level] Setting vertical level to ${targetLevel} hPa (seq=${currentSeq})`);
   if (win) win.level = targetLevel;
+  if (focusedDesc && focusedDesc.hasLevel !== false) {
+    focusedDesc.level = targetLevel;
+  }
   if (win && getActiveWindow() === win) appState.set("level", targetLevel);
   setNavBarLevel(targetLevel);
 
@@ -63,6 +118,7 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
       type: l.type,
       model: l.model,
       element: l.element,
+      groupId: l.groupId,
       visible: l.visible !== false,
       config: { ...(l.config || {}) },
       color: l.color,
@@ -70,17 +126,26 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
     }));
   }
 
-  if (activeGroup && activeGroup.hasLevel) {
-    const stationLayer = activeGroup.layers?.find((l) => l.type === "station" && l.model === "UPPER_AIR");
+  if (activeGroup && groupHasLevel) {
+    const isOverlayFocused = Boolean(activeGroup.isOverlay && focusedDesc?.id);
+    const belongsToFocused = (layerObj) => {
+      if (!isOverlayFocused) return true;
+      return getLayerGroupId(layerObj, activeGroup, prevLayers) === focusedDesc.id;
+    };
+
+    const stationLayer = activeGroup.layers?.find(
+      (l) => l.type === "station" && l.model === "UPPER_AIR" && belongsToFocused(l)
+    );
     const targetStationId = stationLayer ? `upperair-obs-${targetLevel}` : null;
 
-    const prevContours = getLayersForWindow(win)
-      .filter((l) => l.type === "contour" && l.model === "UPPER_AIR")
+    const prevContours = prevLayers
+      .filter((l) => l.type === "contour" && l.model === "UPPER_AIR" && belongsToFocused(l))
       .map((l) => ({
         id: `contour-sounding-${(l.element || "HGT").toLowerCase()}-${targetLevel}`,
         model: l.model,
         element: l.element,
         level: targetLevel,
+        groupId: l.groupId || focusedDesc?.id,
         config: { ...(l.config || {}) },
         derivedFrom: targetStationId || l.derivedFrom,
         visible: l.visible !== false,
@@ -88,16 +153,19 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
     if (prevContours.length > 0) {
       win.derivedContourSnapshots = prevContours;
     }
+
+    const focusedPresetLayers = [];
     if (activeGroup.layers) {
-      const isChannelLevel = Array.isArray(activeGroup.levels) && activeGroup.levels.length > 0 && activeGroup.levels.every((x) => Number(x) >= 1 && Number(x) <= 36);
       for (const l of activeGroup.layers) {
-        if (activeGroup.isOverlay) {
-          if (l.model === "SURFACE" || l.level === 0 || l._hasLevel === false) continue;
-          const isSatChan = Boolean((l.model === "SATELLITE" || (l.path && l.path.includes("FY4"))) && !/AMV/i.test(String(l.element || l.path || l.id || "")));
-          if (isChannelLevel !== isSatChan) continue;
-        }
+        if (!belongsToFocused(l)) continue;
+        focusedPresetLayers.push(l);
+        if (l.model === "SURFACE" || l.level === 0 || l._hasLevel === false) continue;
+
         if (l.model === "UPPER_AIR") {
           l.level = targetLevel;
+          delete l.sampleTimes;
+          delete l.obsFiles;
+          delete l.file;
           if (l.type === "station") {
             l.id = targetStationId || l.id;
             l.path = `UPPER_AIR/${l.element || "PLOT"}/${targetLevel}`;
@@ -115,6 +183,9 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
           l.name = `${targetLevel} hPa Derived ${elemName}`;
         } else if (l.model === "SATELLITE" || (l.path && l.path.includes("FY4B"))) {
           l.level = targetLevel;
+          delete l.sampleTimes;
+          delete l.obsFiles;
+          delete l.file;
           const chan = Number(targetLevel);
           let cm = "IR_TEMP";
           if (chan >= 1 && chan <= 6) {
@@ -125,10 +196,28 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
           if (!l.render) l.render = {};
           l.render.colormap = cm;
           l.colormap = cm;
+        } else if (isOverlayFocused) {
+          l.level = targetLevel;
+          delete l.sampleTimes;
+          delete l.obsFiles;
         }
       }
     }
-    await loadPresetGroup(map, activeGroup, win.period, targetLevel, win, false, currentSeq);
+
+    if (isOverlayFocused) {
+      // Remove ONLY the focused dataset group's live layers (base + derived),
+      // leaving all other overlaid dataset groups untouched on the map and store.
+      const layersToRemove = prevLayers.filter((l) => belongsToFocused(l));
+      removeFocusedGroupLiveLayers(map, win, layersToRemove);
+      await loadPresetGroup(map, activeGroup, win.period, targetLevel, win, false, currentSeq, {
+        overlay: true,
+        overlayLayers: focusedPresetLayers,
+        isLevelChange: true,
+      });
+    } else {
+      await loadPresetGroup(map, activeGroup, win.period, targetLevel, win, false, currentSeq);
+    }
+    snapshotFocusedGroupState(win);
   } else if (win?.isObservation || win?.model === "UPPER_AIR") {
     const prevContours = getLayersForWindow(win)
       .filter((l) => l.type === "contour" && l.model === "UPPER_AIR")

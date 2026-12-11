@@ -255,7 +255,10 @@
         <span id="status-probe-values" class="probe-values">{cursorProbeState.metValues}</span>
       {/if}
     </div>
+  </div>
 
+  <!-- Right section: load mode toggle + btn-toggle-layers with toggle switch UI -->
+  <div class="status-bar-right">
     <!-- Dataset Layer Load Mode toggle: Replace (default) vs Overlay -->
     <button
       id="btn-toggle-load-mode"
@@ -290,10 +293,7 @@
         {app.overlayMode ? t("status.loadModeOverlay") : t("status.loadModeReplace")}
       </span>
     </button>
-  </div>
 
-  <!-- Right section: btn-toggle-layers with toggle switch UI -->
-  <div class="status-bar-right">
     <button
       id="btn-toggle-layers"
       type="button"
@@ -409,7 +409,6 @@
     align-items: center;
     gap: 6px;
     padding: 2px 8px;
-    margin-left: 10px;
     border-radius: 4px;
     background: var(--bg-card, #21262d);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));

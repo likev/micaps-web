@@ -70,6 +70,7 @@
 [data-theme="light"] .nav-tag-capsule,
 [data-theme="light"] .preset-active-indicator,
 [data-theme="light"] .panel,
+[data-theme="light"] .dataset-group-card,
 [data-theme="light"] .layer-row,
 [data-theme="light"] .layer-item,
 [data-theme="light"] .layer-config,
@@ -139,6 +140,17 @@
 
 [data-theme="light"] .btn-filter-preset:hover {
   background-color: color-mix(in srgb, var(--accent-blue) 14%, transparent) !important;
+}
+
+[data-theme="light"] .dataset-group-card.focused {
+  background-color: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-panel)) !important;
+  border-color: var(--accent-blue) !important;
+}
+
+[data-theme="light"] .dataset-group-level-pill {
+  background-color: color-mix(in srgb, var(--accent-blue) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent-blue) 40%, transparent) !important;
+  color: var(--accent-blue) !important;
 }
 
 [data-theme="light"] .sel-filter-global-logic {

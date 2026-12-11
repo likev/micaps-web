@@ -34,4 +34,11 @@ export const I18N_EXTRAS = {
   "status.loadModeOverlay": { en: "Overlay", zh: "叠加" },
   "status.loadModeTitleReplace": { en: "Dataset Load Mode: Replace — loading a dataset replaces current window layers (Click to switch to Overlay mode)", zh: "数据集加载模式: 替换 — 加载新数据集将替换当前窗口图层 (点击切换为叠加模式)" },
   "status.loadModeTitleOverlay": { en: "Dataset Load Mode: Overlay — loading a dataset overlays onto current window layers (Click to switch to Replace mode)", zh: "数据集加载模式: 叠加 — 加载新数据集将叠加到当前窗口图层 (点击切换为替换模式)" },
+
+  // Dataset Layer Grouping in Layers Panel
+  "layers.group.active": { en: "Active", zh: "当前控制" },
+  "layers.group.focusTitle": { en: "Click to focus this dataset group (controls Timeline, Level/Channel selector, and ↑/↓ keys)", zh: "点击聚焦此数据集分组 (接管时间轴、层级/通道选择器与 ↑/↓ 快捷键)" },
+  "layers.group.toggleVisTitle": { en: "Show/Hide all layers in this dataset group", zh: "显示/隐藏该数据集分组下的全部图层" },
+  "layers.group.removeTitle": { en: "Remove dataset group and all its layers", zh: "移除该数据集分组及其所有图层" },
+  "layers.group.basemap": { en: "Basemap", zh: "底图" },
 };

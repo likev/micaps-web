@@ -1,5 +1,5 @@
 <script>
-  import { tick } from "svelte";
+  import { tick, onDestroy } from "svelte";
   import { formatFy4bChannel } from "../utils/fy4bChannels.js";
   import { ui } from "../lib/stores/ui.svelte.js";
   import { app } from "../lib/stores/app.svelte.js";
@@ -12,6 +12,7 @@
   import { getPinnedPresetIds, getRecentPresetIds } from "../lib/stores/presetFavorites.svelte.js";
   import { getGlobalTheme, setGlobalTheme, getGlobalProjection, setGlobalProjection } from "../lib/stores/theme.svelte.js";
   import { getGlobalLocale, setGlobalLocale, localizeEntityName, t } from "../lib/stores/i18n.svelte.js";
+  import { getFocusedDatasetGroup } from "../lib/services/appWorkflow.js";
 
   let {
     presetGroups = [],
@@ -110,13 +111,22 @@
     currentPresetId = presetId;
   });
 
-  // Focused window's group drives whether a vertical level applies.
+  // Focused window's group (and its focused dataset group when overlaid)
+  // drives NavBar level/channel/model selectors and ownership.
   let currentGroup = $derived(
     activeWin?.activeGroup ||
     activeGroup ||
     (currentPresetId ? effectivePresetGroups.find((g) => !isDivider(g) && g.id === currentPresetId) : null) ||
     null
   );
+
+  let focusedGroup = $derived.by(() => {
+    // Touch reactive focus keys explicitly so Svelte 5 re-runs on dataset focus changes
+    const _focusId = activeWin?.focusedGroupId || activeWin?.activeGroup?.focusedGroupId || currentGroup?.focusedGroupId;
+    void _focusId;
+    if (!currentGroup) return null;
+    return getFocusedDatasetGroup(activeWin?.activeGroup ? activeWin : currentGroup) || currentGroup;
+  });
 
   let hasDataLoaded = $derived(
     activeWin
@@ -125,8 +135,8 @@
   );
 
   let dataHasLevel = $derived.by(() => {
-    if (currentGroup) {
-      return currentGroup.hasLevel !== false;
+    if (focusedGroup) {
+      return focusedGroup.hasLevel !== false;
     }
     if (activeWin) {
       return activeWin.hasLevel !== false && activeWin.model !== "SURFACE" && activeWin.level != null;
@@ -137,30 +147,34 @@
   let showLevelSelector = $derived(Boolean(hasDataLoaded && dataHasLevel));
 
   let activeLevels = $derived(
-    Array.isArray(currentGroup?.levels) && currentGroup.levels.length > 0
-      ? currentGroup.levels
+    Array.isArray(focusedGroup?.levels) && focusedGroup.levels.length > 0
+      ? focusedGroup.levels
       : DEFAULT_LEVELS
+  );
+
+  let effectiveNavLevel = $derived(
+    currentGroup?.isOverlay
+      ? (focusedGroup?.level ?? activeWin?.level ?? app.level ?? "")
+      : (app.level ?? focusedGroup?.level ?? "")
   );
 
   let isFY4B = $derived(
     Boolean(
-      currentGroup?.id?.toLowerCase().includes("fy4") ||
-      currentGroup?.name?.toUpperCase().includes("FY-4") ||
-      currentGroup?.name?.toUpperCase().includes("FY4") ||
-      currentGroup?.path?.toUpperCase().includes("FY4") ||
-      (currentGroup?.levels?.length === 15 && currentGroup?.levels[0] === 1) ||
-      (activeWin?.activeGroup?.id?.toLowerCase().includes("fy4")) ||
-      (activeWin?.activeGroup?.levels?.length === 15 && activeWin?.activeGroup?.levels[0] === 1) ||
-      (activeWin?.model === "SATELLITE" && activeWin?.levels?.length === 15)
+      focusedGroup?.id?.toLowerCase().includes("fy4") ||
+      focusedGroup?.name?.toUpperCase().includes("FY-4") ||
+      focusedGroup?.name?.toUpperCase().includes("FY4") ||
+      focusedGroup?.path?.toUpperCase().includes("FY4") ||
+      (focusedGroup?.levels?.length === 15 && focusedGroup?.levels[0] === 1) ||
+      (!focusedGroup && activeWin?.model === "SATELLITE" && activeWin?.levels?.length === 15)
     )
   );
 
   let isMeterHeight = $derived(
     Boolean(
-      currentGroup?.id?.includes("tdmosaic") ||
-      currentGroup?.name?.includes("TDMOSAIC") ||
-      currentGroup?.path?.includes("TDMOSAIC") ||
-      (Array.isArray(currentGroup?.levels) && currentGroup.levels.some((l) => l > 1050))
+      focusedGroup?.id?.includes("tdmosaic") ||
+      focusedGroup?.name?.includes("TDMOSAIC") ||
+      focusedGroup?.path?.includes("TDMOSAIC") ||
+      (Array.isArray(focusedGroup?.levels) && focusedGroup.levels.some((l) => l > 1050))
     )
   );
 
@@ -183,6 +197,14 @@
 
   let isNwpData = $derived.by(() => {
     if (!hasDataLoaded) return false;
+    if (focusedGroup && currentGroup?.isOverlay) {
+      return Boolean(
+        !focusedGroup.isObservation &&
+        focusedGroup.model !== "SURFACE" &&
+        focusedGroup.model !== "UPPER_AIR" &&
+        focusedGroup.model !== "SATELLITE"
+      );
+    }
     if (currentGroup) {
       return Boolean(
         !currentGroup.isObservation &&
@@ -216,12 +238,15 @@
     for (const m of DEFAULT_MODELS) {
       if (!list.includes(m)) list.push(m);
     }
-    if (activeWin?.model && !["SURFACE", "UPPER_AIR"].includes(activeWin.model) && !list.includes(activeWin.model)) {
+    if (focusedGroup?.model && !["SURFACE", "UPPER_AIR", "SATELLITE"].includes(focusedGroup.model) && !list.includes(focusedGroup.model)) {
+      list.push(focusedGroup.model);
+    }
+    if (activeWin?.model && !["SURFACE", "UPPER_AIR", "SATELLITE"].includes(activeWin.model) && !list.includes(activeWin.model)) {
       list.push(activeWin.model);
     }
     const layers = currentGroup?.layers || activeWin?.layers || [];
     for (const l of layers) {
-      if (l?.model && !["SURFACE", "UPPER_AIR"].includes(l.model) && !list.includes(l.model)) {
+      if (l?.model && !["SURFACE", "UPPER_AIR", "SATELLITE"].includes(l.model) && !list.includes(l.model)) {
         list.push(l.model);
       }
     }
@@ -229,8 +254,9 @@
   });
 
   let currentModel = $derived(
+    (focusedGroup?.model && !["SURFACE", "UPPER_AIR", "SATELLITE"].includes(focusedGroup.model) ? focusedGroup.model : null) ||
     activeWin?.model ||
-    (currentGroup?.layers?.find((l) => l?.model && !["SURFACE", "UPPER_AIR"].includes(l.model))?.model) ||
+    (currentGroup?.layers?.find((l) => l?.model && !["SURFACE", "UPPER_AIR", "SATELLITE"].includes(l.model))?.model) ||
     app.model ||
     "ECMWF_HR"
   );
@@ -238,39 +264,41 @@
   let currentLocale = $derived(getGlobalLocale());
 
   let isSurface = $derived(Boolean(
-    activeWin?.model === "SURFACE" ||
-    activeWin?.model === "SURFACE_PLOT" ||
-    currentGroup?.id?.toLowerCase().includes("surface") ||
-    activeWin?.element?.toLowerCase?.().includes("surface")
+    focusedGroup?.model === "SURFACE" ||
+    focusedGroup?.id?.toLowerCase().includes("surface") ||
+    (!focusedGroup && (activeWin?.model === "SURFACE" || activeWin?.model === "SURFACE_PLOT" || activeWin?.element?.toLowerCase?.().includes("surface")))
   ));
   let isUpperAir = $derived(Boolean(
-    activeWin?.model === "UPPER_AIR" ||
-    currentGroup?.id?.toLowerCase().includes("upper") ||
-    currentGroup?.id?.toLowerCase().includes("tlogp")
+    focusedGroup?.model === "UPPER_AIR" ||
+    focusedGroup?.id?.toLowerCase().includes("upper") ||
+    focusedGroup?.id?.toLowerCase().includes("tlogp") ||
+    (!focusedGroup && activeWin?.model === "UPPER_AIR")
   ));
   let isObs = $derived(Boolean(
-    !isNwpData && (isSurface || isUpperAir || activeWin?.isObservation || currentGroup?.isObservation)
+    !isNwpData && (isSurface || isUpperAir || focusedGroup?.isObservation || (!focusedGroup && activeWin?.isObservation))
   ));
   let levelAllocDisabled = $derived(Boolean(
     isSurface ||
-    (currentGroup ? currentGroup.hasLevel === false : (activeWin ? activeWin.hasLevel === false : false))
+    (focusedGroup ? focusedGroup.hasLevel === false : (activeWin ? activeWin.hasLevel === false : false))
   ));
   let isObsOrNonNwp = $derived(Boolean(
     isObs ||
     isSurface ||
     isUpperAir ||
-    activeWin?.isObservation ||
-    currentGroup?.isObservation ||
-    activeWin?.model === "SATELLITE" ||
-    currentGroup?.model === "SATELLITE" ||
-    String(currentGroup?.id || "").toLowerCase().includes("swan") ||
-    String(currentGroup?.id || "").toLowerCase().includes("radar") ||
-    String(currentGroup?.id || "").toLowerCase().includes("sat-")
+    focusedGroup?.isObservation ||
+    focusedGroup?.model === "SATELLITE" ||
+    String(focusedGroup?.id || "").toLowerCase().includes("swan") ||
+    String(focusedGroup?.id || "").toLowerCase().includes("radar") ||
+    String(focusedGroup?.id || "").toLowerCase().includes("sat-") ||
+    (!focusedGroup && (activeWin?.isObservation || activeWin?.model === "SATELLITE"))
   ));
 
   let isLayoutMenuOpen = $state(false);
   let hoveredLayoutSubmenu = $state(null);
+  let layoutSubmenuFlipLeft = $state(false);
   let layoutDropdownRef = $state(null);
+  let layoutSubmenuCloseTimer = null;
+  const LAYOUT_SUBMENU_CLOSE_DELAY_MS = 220;
 
   const SPLIT_LAYOUTS = [
     { key: "1x2", label: "1x2 Split", icon: "◫" },
@@ -279,12 +307,42 @@
     { key: "3x2", label: "3x2 Split", icon: "▦" },
   ];
 
+  function cancelLayoutSubmenuClose() {
+    if (layoutSubmenuCloseTimer !== null) {
+      clearTimeout(layoutSubmenuCloseTimer);
+      layoutSubmenuCloseTimer = null;
+    }
+  }
+
+  function openLayoutSubmenu(key, targetEl = null) {
+    cancelLayoutSubmenuClose();
+    hoveredLayoutSubmenu = key;
+    if (targetEl && typeof window !== "undefined") {
+      const rect = targetEl.getBoundingClientRect();
+      layoutSubmenuFlipLeft = rect.right + 210 > window.innerWidth;
+    }
+  }
+
+  function scheduleLayoutSubmenuClose() {
+    cancelLayoutSubmenuClose();
+    layoutSubmenuCloseTimer = setTimeout(() => {
+      hoveredLayoutSubmenu = null;
+      layoutSubmenuCloseTimer = null;
+    }, LAYOUT_SUBMENU_CLOSE_DELAY_MS);
+  }
+
+  onDestroy(() => {
+    cancelLayoutSubmenuClose();
+  });
+
   function toggleLayoutMenu() {
+    cancelLayoutSubmenuClose();
     isLayoutMenuOpen = !isLayoutMenuOpen;
     hoveredLayoutSubmenu = null;
   }
 
   function handleLayoutSelect(layoutKey, allocMode = null) {
+    cancelLayoutSubmenuClose();
     isLayoutMenuOpen = false;
     hoveredLayoutSubmenu = null;
     if (onChangeLayout) {
@@ -336,6 +394,7 @@
       isMenuOpen = false;
     }
     if (isLayoutMenuOpen && layoutDropdownRef && !layoutDropdownRef.contains(e.target)) {
+      cancelLayoutSubmenuClose();
       isLayoutMenuOpen = false;
       hoveredLayoutSubmenu = null;
     }
@@ -344,6 +403,7 @@
   async function handleMenuKeydown(e) {
     if (e.key === "Escape") {
       if (isLayoutMenuOpen) {
+        cancelLayoutSubmenuClose();
         isLayoutMenuOpen = false;
         hoveredLayoutSubmenu = null;
       }
@@ -481,7 +541,7 @@
 
 <header id="navbar" class="navbar">
   <div class="nav-brand">
-    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.6)">MICAPS-Web</a>
+    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.7)">MICAPS-Web</a>
     <span class="brand-badge">PRO</span>
   </div>
 
@@ -523,15 +583,16 @@
       </div>
 
       {#if hasDataLoaded && currentGroup}
-        <div class="preset-active-indicator" title="{t('nav.presets.activeTitle')}: {localizeEntityName(currentGroup, currentLocale)}">
+        {@const activeTitleCtx = { model: isNwpData ? currentModel : focusedGroup?.model, level: showLevelSelector ? effectiveNavLevel : focusedGroup?.level }}
+        <div class="preset-active-indicator" title="{t('nav.presets.activeTitle')}: {localizeEntityName(focusedGroup || currentGroup, currentLocale, activeTitleCtx)}">
           <span class="active-dot" aria-hidden="true"></span>
           <span class="active-tag">{t('nav.presets.active')}</span>
-          <span class="active-title">{localizeEntityName(currentGroup, currentLocale)}</span>
+          <span class="active-title">{localizeEntityName(focusedGroup || currentGroup, currentLocale, activeTitleCtx)}</span>
           <button
             type="button"
             class="btn-reload-preset"
             onclick={handleReloadClick}
-            title="{t('nav.presets.reload')} {localizeEntityName(currentGroup, currentLocale)}"
+            title="{t('nav.presets.reload')} {localizeEntityName(focusedGroup || currentGroup, currentLocale, activeTitleCtx)}"
             aria-label="Reload Preset"
           >
             ↻
@@ -560,7 +621,7 @@
 
         {#if isLayoutMenuOpen}
           <div class="nav-layout-menu" role="menu">
-            <div class="layout-menu-item">
+            <div class="layout-menu-item" onmouseenter={scheduleLayoutSubmenuClose}>
               <button
                 type="button"
                 class="layout-item-btn"
@@ -576,16 +637,16 @@
               <div
                 class="layout-menu-item"
                 class:active={hoveredLayoutSubmenu === item.key}
-                onmouseenter={() => (hoveredLayoutSubmenu = item.key)}
-                onmouseleave={() => (hoveredLayoutSubmenu = null)}
+                onmouseenter={(e) => openLayoutSubmenu(item.key, e.currentTarget)}
+                onmouseleave={scheduleLayoutSubmenuClose}
               >
                 <button
                   type="button"
                   class="layout-item-btn"
                   class:selected={layout === item.key}
-                  onclick={() => {
+                  onclick={(e) => {
                     if (hoveredLayoutSubmenu !== item.key) {
-                      hoveredLayoutSubmenu = item.key;
+                      openLayoutSubmenu(item.key, e.currentTarget.parentElement);
                     } else {
                       handleLayoutSelect(item.key);
                     }
@@ -596,7 +657,13 @@
                   <span class="submenu-arrow">▸</span>
                 </button>
                 {#if hoveredLayoutSubmenu === item.key}
-                  <div class="layout-submenu" role="menu">
+                  <div
+                    class="layout-submenu"
+                    class:flip-left={layoutSubmenuFlipLeft}
+                    role="menu"
+                    onmouseenter={cancelLayoutSubmenuClose}
+                    onmouseleave={scheduleLayoutSubmenuClose}
+                  >
                     <button
                       type="button"
                       class="layout-sub-item-btn"
@@ -685,7 +752,7 @@
         <select
           id="select-nav-level"
           class="nav-select"
-          value={app.level ?? ""}
+          value={effectiveNavLevel}
           onchange={handleLevelChange}
           title={t("nav.level.selectTitle", { label: levelLabel })}
         >
@@ -1639,7 +1706,7 @@
 
   .layout-submenu {
     position: absolute;
-    left: calc(100% + 4px);
+    left: calc(100% + 2px);
     top: -5px;
     min-width: 195px;
     background: rgba(18, 24, 34, 0.96);
@@ -1653,6 +1720,27 @@
     animation: proMenuFadeIn 0.12s cubic-bezier(0.16, 1, 0.3, 1);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  }
+
+  /* Invisible hover bridge covering the gap between parent row and flyout submenu */
+  .layout-submenu::before {
+    content: "";
+    position: absolute;
+    top: -12px;
+    bottom: -12px;
+    left: -16px;
+    width: 18px;
+    background: transparent;
+  }
+
+  .layout-submenu.flip-left {
+    left: auto;
+    right: calc(100% + 2px);
+  }
+
+  .layout-submenu.flip-left::before {
+    left: auto;
+    right: -16px;
   }
 
   .layout-sub-item-btn {

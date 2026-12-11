@@ -19,7 +19,7 @@
   import { syncLayersState, reorderLayers, syncMapLayerOrder, getLayers } from "./lib/stores/layers.svelte.js";
   import { syncLegendState, deleteWindowLegends } from "./lib/stores/legend.svelte.js";
   import { getOrCreateTimeline, playback, selectObsChipsWindow, filterObsFilesByStep, getPeriodsForStep, syncSliderObsFiles, timelinesByWindow } from "./lib/stores/timeline.svelte.js";
-  import { getObsStepOptions, isSatelliteGroup, isRadarOrHighCadenceGroup } from "./lib/stores/timelineMath.js";
+  import { getObsStepOptions, isSatelliteGroup, isRadarOrHighCadenceGroup, findClosestFile } from "./lib/stores/timelineMath.js";
   import { setLiveTimelineResolver, cancelScheduledPrefetch } from "./services/prefetchService.js";
 
   // Feed the prefetch engine the live per-window timeline (not the frozen
@@ -32,7 +32,7 @@
   import { loadPresetGroup, reloadConfiguration } from "./services/presetLoader.js";
   import { changeVerticalLevel } from "./services/levelController.js";
   import { handleLayerAction as serviceHandleLayerAction } from "./ui/layerActions.js";
-  import { resolveForecastCycles, invalidateForecastCyclesCache } from "./utils/timelineSync.js";
+  import { resolveForecastCycles, invalidateForecastCyclesCache, syncObservationTimeline } from "./utils/timelineSync.js";
   import { resolveLayerTime, parseTimestamp } from "./utils/timeResolver.js";
   import { reapplyLightingCompensation } from "./services/lightingController.js";
   import {
@@ -76,6 +76,11 @@
     isRadarWindow,
     applyPresetToWindow,
     applyOverlayPresetToWindow,
+    getFocusedDatasetGroup,
+    getLayerGroupId,
+    setFocusedDatasetGroup,
+    snapshotFocusedGroupState,
+    removeDatasetGroupFromWindow,
     stepWindowTimeline,
     beginSharedSweep,
     sharedSweepAlive,
@@ -896,6 +901,14 @@
               }
             }
           }
+          if (Array.isArray(groupCopy.datasetGroups)) {
+            const focusedId = groupCopy.focusedGroupId || w.focusedGroupId;
+            for (const dg of groupCopy.datasetGroups) {
+              if (dg && dg.hasLevel !== false && (!groupCopy.isOverlay || dg.id === focusedId)) {
+                dg.level = w.level;
+              }
+            }
+          }
           w.activeGroup = groupCopy;
           if (!shouldSkipMapReload) {
             await loadPresetGroup(map, groupCopy, w.period, w.level, w, false, loadSeq).catch((e) =>
@@ -950,6 +963,13 @@
                     l.name = l.name.replaceAll(baseM, w.model);
                   }
                 }
+              }
+            }
+          }
+          if (Array.isArray(groupCopy.datasetGroups)) {
+            for (const dg of groupCopy.datasetGroups) {
+              if (dg && !dg.isObservation) {
+                dg.model = w.model;
               }
             }
           }
@@ -1289,7 +1309,7 @@
 
     let addedOverlayLayers = null;
     if (isOverlayLoad) {
-      const overlayRes = applyOverlayPresetToWindow(win, group, overrideLevel);
+      const overlayRes = applyOverlayPresetToWindow(win, group, overrideLevel, timelinesByWindow);
       addedOverlayLayers = overlayRes?.addedLayers || [];
       if (win === activeWin) {
         app.level = win.level ?? null;
@@ -1398,6 +1418,7 @@
     // obs chips stay empty/stale for surface + upper-air loads.
     // v1.1.0: step already coerced above (upper 12h 08:00/20:00, surface 3h);
     // re-validate here in case the loader ran from another entry point.
+    const focusedAfterLoad = getFocusedDatasetGroup(win) || groupCopy;
     if (win.isObservation && win._obsTimeline) {
       try {
         const t = win._obsTimeline;
@@ -1407,9 +1428,9 @@
         const defaultStep = tl.isUpperAirMode ? 12 : 3;
         const validSteps = getObsStepOptions({
           isUpper: tl.isUpperAirMode,
-          isSatellite: isSatelliteGroup(groupCopy),
-          isHighCadence: isRadarOrHighCadenceGroup(groupCopy),
-          path: t.path || groupCopy?.id || "",
+          isSatellite: isSatelliteGroup(focusedAfterLoad),
+          isHighCadence: isRadarOrHighCadenceGroup(focusedAfterLoad),
+          path: t.path || focusedAfterLoad?.path || focusedAfterLoad?.id || "",
         });
         let step = parseFloat(win.stepLength);
         if (!validSteps.includes(step)) step = parseFloat(t.stepLength);
@@ -1433,6 +1454,38 @@
         }
       } catch (e) {
         console.warn("[App] Obs timeline bridge failed:", e);
+      }
+    }
+    // Hydrate datasetGroup descriptors with their loaded layers' timelines so
+    // clicking any dataset group in LayersPanel immediately owns its timeline.
+    if (Array.isArray(groupCopy.datasetGroups)) {
+      const allLiveLayers = getLayersForWindow(win.id) || [];
+      for (const desc of groupCopy.datasetGroups) {
+        if (!desc?.id) continue;
+        if (desc.isObservation && (!desc.obsTimeline || !Array.isArray(desc.obsTimeline.files) || desc.obsTimeline.files.length === 0)) {
+          const matchedPreset = (groupCopy.layers || []).find(
+            (l) => l && (l.groupId === desc.id || l._sourceGroupId === desc.id) && Array.isArray(l.sampleTimes) && l.sampleTimes.length > 0
+          );
+          const matchedLive = allLiveLayers.find(
+            (l) => l && getLayerGroupId(l, groupCopy, allLiveLayers) === desc.id && Array.isArray(l.sampleTimes) && l.sampleTimes.length > 0
+          );
+          const srcLayer = matchedPreset || matchedLive;
+          if (srcLayer) {
+            const isUpper = Boolean(desc.model === "UPPER_AIR" || /upper|tlogp/i.test(String(desc.id || srcLayer.path || "")));
+            desc.obsTimeline = {
+              files: [...srcLayer.sampleTimes],
+              file: srcLayer.file || srcLayer.sampleTimes[srcLayer.sampleTimes.length - 1] || null,
+              path: srcLayer.path || desc.path || desc.id,
+              isUpper,
+              stepLength: isUpper ? 12 : (isSatelliteGroup(desc) ? 0.25 : (isRadarOrHighCadenceGroup(desc) ? 0.1 : 3)),
+              winTitle: desc.name || win.title,
+            };
+          }
+        }
+      }
+      snapshotFocusedGroupState(win, timelinesByWindow[win.id] || null);
+      if (win === activeWin) {
+        app.level = win.level ?? null;
       }
     }
     syncLayersState(win.id);
@@ -1849,6 +1902,20 @@
     const valPayload = event.field !== undefined ? { [event.field]: event.value } : event.value;
     serviceHandleLayerAction(map, event.action, event.layer?.id, valPayload, event.layer, win);
     if (event.action === "remove") {
+      if (!event.skipGroupCleanup && win.activeGroup?.isOverlay && Array.isArray(win.activeGroup.datasetGroups) && event.layer) {
+        const remLive = getLayersForWindow(win.id) || [];
+        const removedGid = getLayerGroupId(event.layer, win.activeGroup, remLive);
+        const stillHasGroup = removedGid && remLive.some(
+          (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles") && getLayerGroupId(l, win.activeGroup, remLive) === removedGid
+        );
+        if (removedGid && !stillHasGroup) {
+          const nextFocused = removeDatasetGroupFromWindow(win, removedGid, timelinesByWindow[win.id] || null);
+          if (nextFocused?.id) {
+            handleFocusDatasetGroup(nextFocused.id, win, true);
+          }
+          updateWindowTitle(win);
+        }
+      }
       syncLayersState(win.id);
       syncLegendState(win.id);
       try {
@@ -1928,6 +1995,226 @@
         }
       }
     }
+    syncLayersState(win.id);
+    syncLegendState(win.id);
+  }
+
+  async function handleFocusDatasetGroup(groupId, targetWinOrId = activeWin, force = false) {
+    const win = typeof targetWinOrId === "string"
+      ? getWindowById(targetWinOrId)
+      : (targetWinOrId || activeWin);
+    if (!win?.activeGroup || !groupId) return;
+    const tl = getOrCreateTimeline(win.id);
+    const prevFocusedId = win.activeGroup.focusedGroupId || win.focusedGroupId;
+    if (!force && prevFocusedId === groupId) return;
+
+    const desc = setFocusedDatasetGroup(win, groupId, tl);
+    if (!desc) return;
+
+    if (win === activeWin) {
+      app.level = win.level ?? null;
+      if (!desc.isObservation && desc.model) app.model = desc.model;
+    }
+
+    const liveLayers = getLayersForWindow(win.id) || [];
+    const presetGroupLayers = (win.activeGroup.layers || []).filter(
+      (l) => l && (l.groupId === desc.id || l._sourceGroupId === desc.id)
+    );
+    const liveGroupLayers = liveLayers.filter(
+      (l) => l && getLayerGroupId(l, win.activeGroup, liveLayers) === desc.id
+    );
+    const groupLayers = [...presetGroupLayers, ...liveGroupLayers];
+
+    if (desc.isObservation) {
+      let rawFiles = Array.isArray(desc.obsTimeline?.files) && desc.obsTimeline.files.length > 0
+        ? [...desc.obsTimeline.files]
+        : [];
+      const srcWithSamples = groupLayers.find((l) => Array.isArray(l?.sampleTimes) && l.sampleTimes.length > 0);
+      if (rawFiles.length === 0 && srcWithSamples) {
+        rawFiles = [...srcWithSamples.sampleTimes];
+      }
+      const obsPath =
+        desc.obsTimeline?.path ||
+        srcWithSamples?.path ||
+        groupLayers.find((l) => l?.path)?.path ||
+        desc.path ||
+        desc.id ||
+        "";
+      const isUpper = Boolean(
+        desc.obsTimeline?.isUpper ||
+        desc.model === "UPPER_AIR" ||
+        /upper|tlogp/i.test(String(desc.id || obsPath))
+      );
+      if (rawFiles.length === 0 && obsPath) {
+        try {
+          await syncObservationTimeline(obsPath, win.obsTime || null, desc.name || win.title, win, { forceLatest: false });
+          if (Array.isArray(win._obsTimeline?.files) && win._obsTimeline.files.length > 0) {
+            rawFiles = [...win._obsTimeline.files];
+          }
+        } catch (err) {
+          console.warn("[App] Focus group obs timeline sync failed:", err);
+        }
+      }
+      const isSat = Boolean(isSatelliteGroup(desc) || desc.model === "SATELLITE" || /fy4|fy2/i.test(obsPath));
+      const isHigh = Boolean(!isUpper && (isRadarOrHighCadenceGroup(desc) || isRadarOrHighCadenceGroup(obsPath)));
+      const validSteps = getObsStepOptions({ isUpper, isSatellite: isSat, isHighCadence: isHigh, path: obsPath });
+      const defaultStep = isUpper ? 12 : (isSat ? 0.25 : (isHigh ? 0.1 : 3));
+      let step = parseFloat(desc.obsTimeline?.stepLength);
+      if (!validSteps.includes(step)) {
+        step = validSteps.includes(defaultStep) ? defaultStep : validSteps[0];
+      }
+      const filtered = filterObsFilesByStep(rawFiles, step, isUpper);
+      let targetFile = null;
+      if (win.wallClockCursor && filtered.length > 0) {
+        targetFile = resolveLayerTime({ sampleTimes: filtered, policy: "hold" }, win.wallClockCursor)?.sampleFile || null;
+      }
+      if (!targetFile && desc.obsTimeline?.file && filtered.includes(desc.obsTimeline.file)) {
+        targetFile = desc.obsTimeline.file;
+      }
+      if (!targetFile && win.obsTime && filtered.length > 0) {
+        targetFile = findClosestFile(filtered, win.obsTime);
+      }
+      if (!targetFile) {
+        targetFile = filtered[filtered.length - 1] || rawFiles[rawFiles.length - 1] || null;
+      }
+
+      win.stepLength = step;
+      win.obsTime = targetFile;
+      win._obsTimelinePath = obsPath;
+      win._obsTimeline = {
+        ...(desc.obsTimeline || {}),
+        files: [...rawFiles],
+        file: targetFile,
+        path: obsPath,
+        isUpper,
+        stepLength: step,
+        winTitle: desc.name || win.title,
+      };
+      desc.obsTimeline = { ...win._obsTimeline };
+
+      if (tl) {
+        tl.currentMode = "obs";
+        tl.isUpperAirMode = isUpper;
+        tl.currentStepLength = step;
+        tl.currentWinTitle = desc.name || "";
+        tl.rawObsFiles = [...rawFiles];
+        const chips = selectObsChipsWindow(filtered, targetFile);
+        tl.obsFiles = chips.length > 0 ? chips : filtered;
+        const idx = targetFile ? tl.obsFiles.indexOf(targetFile) : -1;
+        tl.currentObsIdx = idx !== -1 ? idx : Math.max(0, tl.obsFiles.length - 1);
+        const activeChip = tl.obsFiles[tl.currentObsIdx] || targetFile;
+        syncSliderObsFiles(tl, filtered, activeChip);
+      }
+    } else {
+      const pLayer = groupLayers.find((l) => l?.type === "contour" || l?.type === "wind" || l?.type === "raster");
+      const nwpModel = desc.model || pLayer?.model || win.model || "ECMWF_HR";
+      const nwpElem = pLayer?.element || "TMP";
+      const nwpLvl = desc.hasLevel === false ? null : (desc.level ?? win.level ?? 500);
+      let cycles = Array.isArray(desc.nwpTimeline?.cycles) && desc.nwpTimeline.cycles.length > 0
+        ? [...desc.nwpTimeline.cycles]
+        : [];
+      if (cycles.length === 0) {
+        try {
+          cycles = await resolveForecastCycles(nwpModel, nwpElem, nwpLvl, false);
+        } catch (err) {
+          console.warn("[App] Focus group NWP cycle sync failed:", err);
+        }
+      }
+      const initCycle = desc.nwpTimeline?.initCycle || win.forecastCycle || cycles[0] || "";
+      let step = parseInt(desc.nwpTimeline?.stepLength ?? 6, 10);
+      if (![1, 3, 6, 12, 24].includes(step)) step = 6;
+      const discretePeriods =
+        Array.isArray(desc.nwpTimeline?.discretePeriods) && desc.nwpTimeline.discretePeriods.length > 0
+          ? [...desc.nwpTimeline.discretePeriods]
+          : getPeriodsForStep(step);
+      let period = desc.nwpTimeline?.period ?? win.period ?? 24;
+      if (win.wallClockCursor && initCycle && discretePeriods.length > 0) {
+        let bestP = null;
+        let bestDiff = Infinity;
+        for (const p of discretePeriods) {
+          const ts = parseTimestamp({ cycle: initCycle, period: p });
+          if (ts) {
+            const diff = Math.abs(ts - win.wallClockCursor);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              bestP = p;
+            }
+          }
+        }
+        if (bestP !== null && bestDiff <= 72 * 3600 * 1000) {
+          period = bestP;
+        }
+      }
+      if (discretePeriods.length > 0 && !discretePeriods.includes(period)) {
+        period = discretePeriods.reduce((prev, cur) => (Math.abs(cur - period) < Math.abs(prev - period) ? cur : prev), discretePeriods[0]);
+      }
+
+      win.forecastCycle = initCycle || win.forecastCycle;
+      win.stepLength = step;
+      win.discretePeriods = [...discretePeriods];
+      win.period = period;
+      win._nwpTimeline = {
+        period,
+        initCycle,
+        cycles: [...cycles],
+        stepLength: step,
+        discretePeriods: [...discretePeriods],
+      };
+      desc.nwpTimeline = { ...win._nwpTimeline };
+
+      if (tl) {
+        tl.currentMode = "nwp";
+        tl.isUpperAirMode = false;
+        tl.forecastCycles = [...cycles];
+        tl.currentInitCycle = initCycle;
+        tl.currentStepLength = step;
+        tl.discretePeriods = [...discretePeriods];
+        const pIdx = discretePeriods.indexOf(period);
+        tl.currentPeriodIdx = pIdx !== -1 ? pIdx : 0;
+      }
+      if (win === activeWin) {
+        app.period = period;
+        if (initCycle) app.cycle = initCycle;
+      }
+    }
+
+    updateWindowTitle(win);
+    syncLayersState(win.id);
+  }
+
+  function handleToggleDatasetGroupVisibility(groupId, visible, targetWinOrId = activeWin) {
+    const win = typeof targetWinOrId === "string"
+      ? getWindowById(targetWinOrId)
+      : (targetWinOrId || activeWin);
+    if (!win || !groupId) return;
+    const liveLayers = getLayersForWindow(win.id) || [];
+    const targets = liveLayers.filter(
+      (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles") && getLayerGroupId(l, win.activeGroup, liveLayers) === groupId
+    );
+    for (const layer of targets) {
+      handleLayerAction({ action: "visibility", layer, value: Boolean(visible), win });
+    }
+  }
+
+  async function handleRemoveDatasetGroup(groupId, targetWinOrId = activeWin) {
+    const win = typeof targetWinOrId === "string"
+      ? getWindowById(targetWinOrId)
+      : (targetWinOrId || activeWin);
+    if (!win || !groupId) return;
+    const liveLayers = [...(getLayersForWindow(win.id) || [])];
+    const targets = liveLayers.filter(
+      (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles") && getLayerGroupId(l, win.activeGroup, liveLayers) === groupId
+    );
+    for (const layer of targets) {
+      handleLayerAction({ action: "remove", layer, win, skipGroupCleanup: true });
+    }
+    const nextFocused = removeDatasetGroupFromWindow(win, groupId, timelinesByWindow[win.id] || null);
+    if (nextFocused?.id) {
+      await handleFocusDatasetGroup(nextFocused.id, win, true);
+    } else if (win === activeWin) {
+      app.level = win.level ?? null;
+    }
+    updateWindowTitle(win);
     syncLayersState(win.id);
     syncLegendState(win.id);
   }
@@ -2079,9 +2366,12 @@
             if (win._obsTimeline) win._obsTimeline.file = activeFile;
           }
         }
+        snapshotFocusedGroupState(win, tl);
       } catch (e) {
         console.warn("[App] Obs timeline bridge (level) failed:", e);
       }
+    } else {
+      snapshotFocusedGroupState(win, timelinesByWindow[win.id] || null);
     }
     updateWindowTitle(win);
     syncLayersState(win.id);
@@ -2143,8 +2433,15 @@
     win.loadSeq = loadSeq;
     if (win.activeGroup) {
       const groupCopy = JSON.parse(JSON.stringify(win.activeGroup));
+      const focusedDesc = getFocusedDatasetGroup(groupCopy);
+      const isOverlayFocused = Boolean(groupCopy.isOverlay && focusedDesc?.id);
+      if (focusedDesc && !focusedDesc.isObservation) {
+        focusedDesc.model = newModel;
+      }
+      const focusedModelLayers = [];
       if (Array.isArray(groupCopy.layers)) {
         for (const l of groupCopy.layers) {
+          if (isOverlayFocused && (l.groupId || l._sourceGroupId) !== focusedDesc.id) continue;
           const isObs = Boolean(
             l?.isObservation ||
             l?.model === "SURFACE" ||
@@ -2179,50 +2476,64 @@
                 l.name = l.name.replaceAll(baseM, newModel);
               }
             }
+            focusedModelLayers.push(l);
           }
         }
       }
       win.activeGroup = groupCopy;
-      if (Array.isArray(win.layers)) {
-        for (const l of win.layers) {
-          const isObs = Boolean(
-            l?.isObservation ||
-            l?.model === "SURFACE" ||
-            l?.model === "UPPER_AIR" ||
-            l?.path?.includes("/api/derived/SURFACE") ||
-            l?.path?.includes("/api/derived/UPPER_AIR")
-          );
-          if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-            const prevM = l.model;
-            l.model = newModel;
-            if (typeof l.path === "string" && l.path.includes("/")) {
-              l.path = replaceModelInPath(l.path, newModel);
-            }
-            if (typeof l.id === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.id = l.id.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-              if (baseM && baseM !== prevM) {
-                l.id = l.id.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
+      if (isOverlayFocused) {
+        const liveToRemove = [...(getLayersForWindow(win.id) || [])].filter(
+          (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles") && getLayerGroupId(l, groupCopy, getLayersForWindow(win.id)) === focusedDesc.id
+        );
+        for (const oldL of liveToRemove) {
+          serviceHandleLayerAction(map, "remove", oldL.id, null, oldL, win);
+        }
+        await loadPresetGroup(map, groupCopy, win.period, win.level, win, false, loadSeq, {
+          overlay: true,
+          overlayLayers: focusedModelLayers,
+        });
+      } else {
+        if (Array.isArray(win.layers)) {
+          for (const l of win.layers) {
+            const isObs = Boolean(
+              l?.isObservation ||
+              l?.model === "SURFACE" ||
+              l?.model === "UPPER_AIR" ||
+              l?.path?.includes("/api/derived/SURFACE") ||
+              l?.path?.includes("/api/derived/UPPER_AIR")
+            );
+            if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
+              const prevM = l.model;
+              l.model = newModel;
+              if (typeof l.path === "string" && l.path.includes("/")) {
+                l.path = replaceModelInPath(l.path, newModel);
               }
-            }
-            if (typeof l.derivedFrom === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.derivedFrom = l.derivedFrom.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-              if (baseM && baseM !== prevM) {
-                l.derivedFrom = l.derivedFrom.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
+              if (typeof l.id === "string" && prevM) {
+                const baseM = prevM.replace(/_.*$/, "");
+                l.id = l.id.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
+                if (baseM && baseM !== prevM) {
+                  l.id = l.id.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
+                }
               }
-            }
-            if (typeof l.name === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.name = l.name.replaceAll(prevM, newModel);
-              if (baseM && baseM !== prevM) {
-                l.name = l.name.replaceAll(baseM, newModel);
+              if (typeof l.derivedFrom === "string" && prevM) {
+                const baseM = prevM.replace(/_.*$/, "");
+                l.derivedFrom = l.derivedFrom.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
+                if (baseM && baseM !== prevM) {
+                  l.derivedFrom = l.derivedFrom.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
+                }
+              }
+              if (typeof l.name === "string" && prevM) {
+                const baseM = prevM.replace(/_.*$/, "");
+                l.name = l.name.replaceAll(prevM, newModel);
+                if (baseM && baseM !== prevM) {
+                  l.name = l.name.replaceAll(baseM, newModel);
+                }
               }
             }
           }
         }
+        await loadPresetGroup(map, groupCopy, win.period, win.level, win, false, loadSeq);
       }
-      await loadPresetGroup(map, groupCopy, win.period, win.level, win, false, loadSeq);
     } else if (Array.isArray(win.layers) && win.layers.length > 0) {
       clearAllWeatherLayersFromMap(map, win);
       for (const l of [...win.layers]) {
@@ -2300,17 +2611,23 @@
     // Presets that define their own level list (FY-4B channels 1..15, radar heights, ...)
     // step through that list; everything else uses the standard pressure levels.
     const levelsFor = (w) => {
-      const gl = w?.activeGroup?.levels || w?.levels || (Array.isArray(w?.layers) && w.layers.find((l) => Array.isArray(l.levels))?.levels);
+      const fg = getFocusedDatasetGroup(w);
+      const gl = fg?.levels || w?.activeGroup?.levels || w?.levels || (Array.isArray(w?.layers) && w.layers.find((l) => Array.isArray(l.levels))?.levels);
       return Array.isArray(gl) && gl.length > 0 ? gl : DEFAULT_PRESSURE_LEVELS;
     };
     const hasLevelFor = (w) => {
       if (!w) return false;
+      const fg = getFocusedDatasetGroup(w);
+      if (fg?.hasLevel !== undefined) return Boolean(fg.hasLevel);
       if (w.activeGroup?.hasLevel !== undefined) return Boolean(w.activeGroup.hasLevel);
       if (w.model === "SURFACE" || w.level === 0) return false;
       return true;
     };
     const indexIn = (list, v) => list.findIndex((x) => String(x) === String(v));
-    const fallbackLevel = (w, d) => w?.level ?? w?.activeGroup?.defaultLevel ?? d;
+    const fallbackLevel = (w, d) => {
+      const fg = getFocusedDatasetGroup(w);
+      return fg?.level ?? w?.level ?? fg?.defaultLevel ?? w?.activeGroup?.defaultLevel ?? d;
+    };
 
     if (isSplit && alloc === "level") {
       for (const w of visible) {
@@ -2347,10 +2664,11 @@
 
     if (!hasLevelFor(win)) return;
     const levels = levelsFor(win);
-    const cur = app.level ?? win?.level ?? fallbackLevel(win, levels[0]);
+    const fg = getFocusedDatasetGroup(win);
+    const cur = fg?.level ?? win?.level ?? app.level ?? fallbackLevel(win, levels[0]);
     let idx = indexIn(levels, cur);
     if (idx === -1) {
-      idx = indexIn(levels, win?.activeGroup?.defaultLevel);
+      idx = indexIn(levels, fg?.defaultLevel ?? win?.activeGroup?.defaultLevel);
       if (idx === -1) idx = 0;
     }
     const nextIdx = Math.max(0, Math.min(levels.length - 1, idx + delta));
@@ -2598,7 +2916,13 @@
     </div>
 
     <FullscreenButton />
-    <LayersPanel winId={activeWin?.id} onLayerAction={handleLayerAction} />
+    <LayersPanel
+      winId={activeWin?.id}
+      onLayerAction={handleLayerAction}
+      onFocusGroup={handleFocusDatasetGroup}
+      onToggleGroupVisible={handleToggleDatasetGroupVisibility}
+      onRemoveGroup={handleRemoveDatasetGroup}
+    />
     <Legend winId={activeWin?.id} disabled={perWindowLegend} />
     <Tooltip />
     <Toast />

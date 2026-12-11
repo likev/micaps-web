@@ -137,15 +137,14 @@ describe("Dataset Replace / Overlay Load Mode", () => {
       expect(state.overlayMode).toBe(false);
     });
 
-    it("renders #btn-toggle-load-mode inside .status-bar-center with switch semantics", () => {
+    it("renders #btn-toggle-load-mode inside .status-bar-right before #btn-toggle-layers with switch semantics", () => {
       const sbSrc = readSrc("components/StatusBar.svelte");
-      const centerStart = sbSrc.indexOf('class="status-bar-center"');
       const rightStart = sbSrc.indexOf('class="status-bar-right"');
       const toggleIdx = sbSrc.indexOf('id="btn-toggle-load-mode"');
-      expect(centerStart).toBeGreaterThan(-1);
-      expect(rightStart).toBeGreaterThan(centerStart);
-      expect(toggleIdx).toBeGreaterThan(centerStart);
-      expect(toggleIdx).toBeLessThan(rightStart);
+      const layersBtnIdx = sbSrc.indexOf('id="btn-toggle-layers"');
+      expect(rightStart).toBeGreaterThan(-1);
+      expect(toggleIdx).toBeGreaterThan(rightStart);
+      expect(layersBtnIdx).toBeGreaterThan(toggleIdx);
       expect(sbSrc).toContain('role="switch"');
       expect(sbSrc).toContain("aria-checked={app.overlayMode}");
       expect(sbSrc).toContain('data-load-mode={app.overlayMode ? "overlay" : "replace"}');

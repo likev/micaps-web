@@ -29,7 +29,11 @@
     isRadarOrHighCadenceGroup,
     shouldUseObsTimeSlider,
   } from "../lib/stores/timelineMath.js";
-  import { stepWindowTimeline } from "../lib/services/appWorkflow.js";
+  import {
+    stepWindowTimeline,
+    getFocusedDatasetGroup,
+    getLayerGroupId,
+  } from "../lib/services/appWorkflow.js";
   import { getWindowById } from "../lib/stores/tabs.svelte.js";
   import { getLayersForWindow } from "../lib/stores/layersCore.js";
   import { parseTimestamp, getReferenceNowMs } from "../utils/timeResolver.js";
@@ -79,24 +83,41 @@
   // otherwise 1/3/6/12/24; speed: 3000/1500/750 default 1500). The store
   // itself is corrected on next load/change.
   // FY-4B (satellite) windows additionally offer a 15 min step (0.25 h).
+  let focusedGroup = $derived.by(() => {
+    const win = getWindowById(winId);
+    const _focusId = win?.focusedGroupId || win?.activeGroup?.focusedGroupId;
+    void _focusId;
+    return win?.activeGroup ? getFocusedDatasetGroup(win) : null;
+  });
+  let focusedLayers = $derived.by(() => {
+    const win = getWindowById(winId);
+    if (!focusedGroup?.id || !win?.activeGroup?.isOverlay) return layers;
+    return layers.filter((l) => l && getLayerGroupId(l, win.activeGroup, layers) === focusedGroup.id);
+  });
   let isSatellite = $derived.by(() => {
     if (!isObs) return false;
     const win = getWindowById(winId);
-    if (isSatelliteGroup(win?.activeGroup)) return true;
-    if (win?.model === "SATELLITE") return true;
-    if (layers.some((l) => l?.model === "SATELLITE" || String(l?.path || "").includes("FY4B") || String(l?.element || "").includes("FY4B"))) return true;
+    const grp = focusedGroup || win?.activeGroup;
+    if (isSatelliteGroup(grp)) return true;
+    if (grp?.model === "SATELLITE" || (!focusedGroup && win?.model === "SATELLITE")) return true;
+    if (focusedLayers.some((l) => l?.model === "SATELLITE" || String(l?.path || "").includes("FY4B") || String(l?.element || "").includes("FY4B"))) return true;
     return false;
   });
   let activeObsPath = $derived.by(() => {
     if (!isObs) return "";
     const win = getWindowById(winId);
-    const layerPaths = layers.map((l) => l?.path || l?.element || "").filter(Boolean).join(" ");
-    return [win?.activeGroup?.id, win?.activeGroup?.name, win?.title, timeline.currentWinTitle, layerPaths].filter(Boolean).join(" ");
+    const grp = focusedGroup || win?.activeGroup;
+    const layerPaths = focusedLayers.map((l) => l?.path || l?.element || "").filter(Boolean).join(" ");
+    if (focusedGroup && win?.activeGroup?.isOverlay) {
+      return [focusedGroup.id, focusedGroup.name, focusedGroup.path, layerPaths].filter(Boolean).join(" ");
+    }
+    return [grp?.id, grp?.name, win?.title, timeline.currentWinTitle, layerPaths].filter(Boolean).join(" ");
   });
   let isHighCadence = $derived.by(() => {
     if (!isObs || timeline.isUpperAirMode) return false;
     const win = getWindowById(winId);
-    return isRadarOrHighCadenceGroup(win?.activeGroup) || isRadarOrHighCadenceGroup(activeObsPath);
+    const grp = focusedGroup || win?.activeGroup;
+    return isRadarOrHighCadenceGroup(grp) || isRadarOrHighCadenceGroup(activeObsPath);
   });
   let stepOptions = $derived(
     !isObs && !timeline.isUpperAirMode

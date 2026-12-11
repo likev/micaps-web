@@ -142,6 +142,7 @@ export function addOrUpdateLayer(arg1, arg2 = null) {
       tolerance: layerDef.tolerance || prevLayer.tolerance || mergedConfig.tolerance || null,
       offset: layerDef.offset !== undefined ? layerDef.offset : (prevLayer.offset !== undefined ? prevLayer.offset : (mergedConfig.offset || 0)),
       sampleTimes: layerDef.sampleTimes || prevLayer.sampleTimes || [],
+      groupId: layerDef.groupId || layerDef._sourceGroupId || prevLayer.groupId || prevLayer._sourceGroupId || null,
     };
   } else {
     const baseConfig = buildBaseConfig(layerDef);
@@ -157,6 +158,7 @@ export function addOrUpdateLayer(arg1, arg2 = null) {
       tolerance: layerDef.tolerance || baseConfig.tolerance || null,
       offset: layerDef.offset !== undefined ? layerDef.offset : (baseConfig.offset || 0),
       sampleTimes: layerDef.sampleTimes || [],
+      groupId: layerDef.groupId || layerDef._sourceGroupId || null,
       ...layerDef,
       config: baseConfig,
     });

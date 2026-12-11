@@ -1,9 +1,10 @@
 // appWorkflow.js - Pure application workflow orchestrator helpers for window presets, timeline visibility, and multi-window isolation
 import { uiState } from "../stores/uiCore.js";
 import { createTimelineState } from "../stores/timelineCore.js";
-import { parseTimestamp } from "../../utils/timeResolver.js";
+import { parseTimestamp, isBasemapLayer } from "../../utils/timeResolver.js";
 import { getGlobalLocale } from "../stores/i18nCore.js";
-import { isSatelliteGroup, selectObsChipsWindow, filterObsFilesByStep, shouldUseObsTimeSlider } from "../../ui/timeline/timelineMath.js";
+import { parseTitleTemplates, resolveTitleTemplate } from "../../utils/titleTemplate.js";
+import { isSatelliteGroup, selectObsChipsWindow, filterObsFilesByStep, shouldUseObsTimeSlider, estimateCadenceMinutes } from "../../ui/timeline/timelineMath.js";
 
 /**
  * Determines whether a preset group requires hiding the forecast timeline
@@ -167,9 +168,15 @@ export function applyPresetToWindow(win, group, overrideLevel = null, timelinesM
     for (const l of groupCopy.layers) {
       delete l.sampleTimes;
       delete l.obsFiles;
+      if (!l.groupId && groupCopy.id) l.groupId = groupCopy.id;
+      if (!l._sourceGroupId && groupCopy.id) l._sourceGroupId = groupCopy.id;
     }
   }
+  const initialDesc = createDatasetGroupDescriptor(groupCopy, overrideLevel);
+  groupCopy.datasetGroups = [initialDesc];
+  groupCopy.focusedGroupId = initialDesc.id;
   win.activeGroup = groupCopy;
+  win.focusedGroupId = initialDesc.id;
   win.isObservation = Boolean(groupCopy.isObservation);
   win.forecastCycle = null;
   if (groupCopy.isObservation) {
@@ -219,9 +226,10 @@ export function applyPresetToWindow(win, group, overrideLevel = null, timelinesM
   } else if (groupCopy.defaultLevel !== undefined && groupCopy.defaultLevel !== null) {
     win.level = groupCopy.defaultLevel;
   }
-  const locName = (getGlobalLocale() === "zh" && groupCopy.name_zh)
+  const rawLocName = (getGlobalLocale() === "zh" && groupCopy.name_zh)
     ? groupCopy.name_zh
     : (groupCopy.name || groupCopy.name_en || groupCopy.id);
+  const locName = resolveTitleTemplate(rawLocName, { model: win.model, level: win.level, entity: groupCopy });
   win.title = locName;
   win.baseTitle = locName;
 
@@ -260,6 +268,320 @@ export function applyPresetToWindow(win, group, overrideLevel = null, timelinesM
   return win;
 }
 
+function inferGroupPrimaryModel(group) {
+  if (!group) return null;
+  if (group.model) return group.model;
+  const layers = Array.isArray(group.layers) ? group.layers : [];
+  const firstModel = layers.find((l) => l?.model)?.model;
+  return firstModel || null;
+}
+
+function inferGroupPrimaryPath(group) {
+  if (!group) return "";
+  if (group.path) return group.path;
+  const layers = Array.isArray(group.layers) ? group.layers : [];
+  return layers.find((l) => l?.path)?.path || layers.find((l) => l?.element)?.element || group.id || "";
+}
+
+/**
+ * Builds a dataset group descriptor representing one menu preset loaded into a window.
+ */
+export function createDatasetGroupDescriptor(group, overrideLevel = null) {
+  if (!group) return null;
+  const titleMeta = parseTitleTemplates(group.name || group.name_en || group.name_zh || "");
+  const inferredDefLevel = group.defaultLevel ?? (titleMeta.hasLevel ? titleMeta.defaultLevel : null);
+  const hasLevel = Boolean(
+    group.hasLevel !== false &&
+    (group.hasLevel === true ||
+      inferredDefLevel != null ||
+      (Array.isArray(group.levels) && group.levels.length > 0))
+  );
+  const resolvedLevel = hasLevel
+    ? (overrideLevel ?? group.level ?? inferredDefLevel ?? (Array.isArray(group.levels) ? group.levels[0] : null))
+    : null;
+  const desc = {
+    id: group.id || `group-${Date.now()}`,
+    name: group.name || group.name_en || group.id || "Dataset",
+    name_en: group.name_en || null,
+    name_zh: group.name_zh || null,
+    category: group.category || null,
+    isObservation: Boolean(group.isObservation),
+    hasLevel,
+    level: resolvedLevel,
+    defaultLevel: inferredDefLevel ?? resolvedLevel ?? null,
+    levels: Array.isArray(group.levels) && group.levels.length > 0 ? [...group.levels] : null,
+    model: inferGroupPrimaryModel(group) || titleMeta.defaultModel || null,
+    path: inferGroupPrimaryPath(group),
+    obsTimeline: group.obsTimeline ? { ...group.obsTimeline } : null,
+    nwpTimeline: group.nwpTimeline ? { ...group.nwpTimeline } : null,
+  };
+  return desc;
+}
+
+/**
+ * Returns the currently focused dataset group descriptor for a window or activeGroup.
+ * Falls back cleanly to the activeGroup itself for single/legacy groups.
+ */
+export function getFocusedDatasetGroup(winOrGroup) {
+  if (!winOrGroup) return null;
+  const activeGroup = winOrGroup.activeGroup || winOrGroup;
+  if (!activeGroup) return null;
+  const list = Array.isArray(activeGroup.datasetGroups) ? activeGroup.datasetGroups : null;
+  if (list && list.length > 0) {
+    const targetId = activeGroup.focusedGroupId || winOrGroup.focusedGroupId;
+    const found = targetId ? list.find((g) => g && g.id === targetId) : null;
+    return found || list[0];
+  }
+  return activeGroup;
+}
+
+/**
+ * Resolves which dataset group ID a layer (base or derived) belongs to.
+ */
+export function getLayerGroupId(layer, activeGroup = null, allLayers = []) {
+  if (!layer) return null;
+  if (layer.groupId) return layer.groupId;
+  if (layer._sourceGroupId) return layer._sourceGroupId;
+
+  const presetLayers = Array.isArray(activeGroup?.layers) ? activeGroup.layers : [];
+  if (layer.id) {
+    const matchInPreset = presetLayers.find((p) => p && p.id === layer.id);
+    if (matchInPreset?.groupId || matchInPreset?._sourceGroupId) {
+      return matchInPreset.groupId || matchInPreset._sourceGroupId;
+    }
+  }
+
+  // Follow derivedFrom chain to parent layer (covers auto-derived HGT/TMP/SLP and user-added DTD/VOR/DIV)
+  if (layer.derivedFrom) {
+    const parentLive = Array.isArray(allLayers) ? allLayers.find((l) => l && l.id === layer.derivedFrom) : null;
+    if (parentLive && parentLive !== layer) {
+      const parentGid = parentLive.groupId || parentLive._sourceGroupId;
+      if (parentGid) return parentGid;
+    }
+    const parentPreset = presetLayers.find((p) => p && p.id === layer.derivedFrom);
+    if (parentPreset?.groupId || parentPreset?._sourceGroupId) {
+      return parentPreset.groupId || parentPreset._sourceGroupId;
+    }
+  }
+
+  const dGroups = Array.isArray(activeGroup?.datasetGroups) ? activeGroup.datasetGroups : [];
+  if (dGroups.length > 1) {
+    // Match derived/layer model to a dataset group when explicit groupId wasn't stamped
+    const lModel = String(layer.model || "").toUpperCase();
+    const lId = String(layer.id || "").toLowerCase();
+    if (lModel === "UPPER_AIR" || lId.startsWith("upperair-") || lId.startsWith("contour-sounding-")) {
+      const ua = dGroups.find((g) => g.model === "UPPER_AIR" || /upper|sounding|tlogp/i.test(String(g.id || g.category || "")));
+      if (ua) return ua.id;
+    }
+    if (lModel === "SURFACE" || lModel === "SURFACE_ANALYSIS" || lId.startsWith("surface-") || lId.startsWith("contour-surface-")) {
+      const sfc = dGroups.find((g) => g.model === "SURFACE" || /surface/i.test(String(g.id || g.category || "")));
+      if (sfc) return sfc.id;
+    }
+    if (lModel === "SATELLITE" || layer.type === "image" || /fy4|fy2|sat/i.test(lId)) {
+      const sat = dGroups.find((g) => g.model === "SATELLITE" || /fy4|fy2|sat/i.test(String(g.id || g.path || "")));
+      if (sat) return sat.id;
+    }
+    if (lModel) {
+      const byModel = dGroups.find((g) => String(g.model || "").toUpperCase() === lModel);
+      if (byModel) return byModel.id;
+    }
+  }
+
+  return dGroups[0]?.id || activeGroup?.id || null;
+}
+
+/**
+ * Groups a window's flat layers list into dataset groups (with derived layers
+ * nested under their parent dataset group) plus standalone basemap layers.
+ */
+export function groupWindowLayersByDataset(layers = [], activeGroup = null) {
+  const safeLayers = Array.isArray(layers) ? layers : [];
+  const baseLayers = [];
+  const weatherEntries = [];
+
+  safeLayers.forEach((layer, globalIndex) => {
+    if (!layer) return;
+    if (isBasemapLayer(layer)) {
+      baseLayers.push({ layer, globalIndex });
+    } else {
+      weatherEntries.push({ layer, globalIndex });
+    }
+  });
+
+  if (weatherEntries.length === 0) {
+    return { groups: [], baseLayers };
+  }
+
+  const descriptors = Array.isArray(activeGroup?.datasetGroups) && activeGroup.datasetGroups.length > 0
+    ? activeGroup.datasetGroups
+    : (activeGroup?.id ? [createDatasetGroupDescriptor(activeGroup)] : []);
+  const focusedId = activeGroup?.focusedGroupId || descriptors[0]?.id || null;
+
+  const bucketMap = new Map();
+  for (const desc of descriptors) {
+    if (!desc?.id) continue;
+    bucketMap.set(desc.id, {
+      id: desc.id,
+      meta: desc,
+      isFocused: desc.id === focusedId,
+      items: [],
+    });
+  }
+
+  for (const entry of weatherEntries) {
+    const gid = getLayerGroupId(entry.layer, activeGroup, safeLayers) || "__default__";
+    if (!bucketMap.has(gid)) {
+      const fallbackMeta = descriptors.find((d) => d.id === gid) || {
+        id: gid,
+        name: activeGroup?.name || entry.layer.name || "Dataset",
+        name_en: activeGroup?.name_en || null,
+        name_zh: activeGroup?.name_zh || null,
+        isObservation: Boolean(activeGroup?.isObservation),
+        hasLevel: activeGroup?.hasLevel !== false,
+        level: entry.layer.level ?? activeGroup?.defaultLevel ?? null,
+        levels: Array.isArray(activeGroup?.levels) ? activeGroup.levels : null,
+        model: entry.layer.model || null,
+      };
+      bucketMap.set(gid, {
+        id: gid,
+        meta: fallbackMeta,
+        isFocused: gid === focusedId || bucketMap.size === 0,
+        items: [],
+      });
+    }
+    bucketMap.get(gid).items.push(entry);
+  }
+
+  const groups = Array.from(bucketMap.values()).filter((g) => g.items.length > 0);
+  // Ensure exactly one group is marked focused when groups exist
+  if (groups.length > 0 && !groups.some((g) => g.isFocused)) {
+    groups[0].isFocused = true;
+  }
+  return { groups, baseLayers };
+}
+
+/**
+ * Snapshots the currently focused dataset group's live window state (level, model,
+ * obs/nwp timeline) onto its descriptor so switching focus can restore it later.
+ */
+export function snapshotFocusedGroupState(win, timeline = null) {
+  if (!win?.activeGroup) return;
+  const activeGroup = win.activeGroup;
+  if (!Array.isArray(activeGroup.datasetGroups) || activeGroup.datasetGroups.length === 0) return;
+  const curId = activeGroup.focusedGroupId || win.focusedGroupId || activeGroup.datasetGroups[0]?.id;
+  const curDesc = activeGroup.datasetGroups.find((g) => g && g.id === curId);
+  if (!curDesc) return;
+
+  if (curDesc.hasLevel !== false && win.level !== undefined && win.level !== null) {
+    curDesc.level = win.level;
+  }
+  if (!curDesc.isObservation && win.model) {
+    curDesc.model = win.model;
+  }
+  if (curDesc.isObservation) {
+    if (win._obsTimeline) {
+      curDesc.obsTimeline = {
+        ...win._obsTimeline,
+        stepLength: timeline?.currentStepLength ?? win._obsTimeline.stepLength ?? win.stepLength,
+        files: Array.isArray(timeline?.rawObsFiles) && timeline.rawObsFiles.length > 0
+          ? [...timeline.rawObsFiles]
+          : (Array.isArray(win._obsTimeline.files) ? [...win._obsTimeline.files] : []),
+      };
+    }
+  } else {
+    curDesc.nwpTimeline = {
+      ...(win._nwpTimeline || {}),
+      period: win.period ?? 24,
+      initCycle: timeline?.currentInitCycle || win.forecastCycle || win._nwpTimeline?.initCycle || null,
+      cycles: Array.isArray(timeline?.forecastCycles) && timeline.forecastCycles.length > 0
+        ? [...timeline.forecastCycles]
+        : (Array.isArray(win._nwpTimeline?.cycles) ? [...win._nwpTimeline.cycles] : []),
+      stepLength: timeline?.currentStepLength ?? win._nwpTimeline?.stepLength ?? win.stepLength ?? 6,
+      discretePeriods: Array.isArray(timeline?.discretePeriods) && timeline.discretePeriods.length > 0
+        ? [...timeline.discretePeriods]
+        : (Array.isArray(win.discretePeriods) ? [...win.discretePeriods] : null),
+    };
+  }
+}
+
+/**
+ * Switches the focused dataset group in a window so that group owns the NavBar
+ * vertical/model selectors, ↑/↓ keys, and timeline configuration.
+ */
+export function setFocusedDatasetGroup(win, groupId, timeline = null) {
+  if (!win?.activeGroup || !groupId) return null;
+  const activeGroup = win.activeGroup;
+  if (!Array.isArray(activeGroup.datasetGroups) || activeGroup.datasetGroups.length === 0) {
+    return null;
+  }
+  const targetDesc = activeGroup.datasetGroups.find((g) => g && g.id === groupId);
+  if (!targetDesc) return null;
+
+  // Snapshot outgoing group state before switching
+  if (activeGroup.focusedGroupId && activeGroup.focusedGroupId !== groupId) {
+    snapshotFocusedGroupState(win, timeline);
+  }
+
+  activeGroup.focusedGroupId = targetDesc.id;
+  win.focusedGroupId = targetDesc.id;
+
+  // Sync window + activeGroup control properties to the focused dataset group
+  win.isObservation = Boolean(targetDesc.isObservation);
+  activeGroup.isObservation = Boolean(targetDesc.isObservation);
+  activeGroup.hasLevel = targetDesc.hasLevel !== false;
+  activeGroup.defaultLevel = targetDesc.defaultLevel ?? null;
+  if (Array.isArray(targetDesc.levels) && targetDesc.levels.length > 0) {
+    activeGroup.levels = [...targetDesc.levels];
+  } else {
+    delete activeGroup.levels;
+  }
+  win.level = targetDesc.hasLevel === false ? null : (targetDesc.level ?? targetDesc.defaultLevel ?? null);
+  if (targetDesc.model) {
+    win.model = targetDesc.model;
+  }
+  return targetDesc;
+}
+
+/**
+ * Removes a dataset group descriptor (and its overlaidGroupIds entry) from win.activeGroup
+ * and shifts focus to the next remaining group if needed.
+ */
+export function removeDatasetGroupFromWindow(win, groupId, timeline = null) {
+  if (!win?.activeGroup || !groupId) return null;
+  const activeGroup = win.activeGroup;
+  if (Array.isArray(activeGroup.layers)) {
+    activeGroup.layers = activeGroup.layers.filter((l) => {
+      if (!l) return false;
+      const gid = l.groupId || l._sourceGroupId;
+      return gid !== groupId;
+    });
+  }
+  if (Array.isArray(activeGroup.overlaidGroupIds)) {
+    activeGroup.overlaidGroupIds = activeGroup.overlaidGroupIds.filter((id) => id !== groupId);
+  }
+  if (Array.isArray(activeGroup.datasetGroups)) {
+    activeGroup.datasetGroups = activeGroup.datasetGroups.filter((g) => g && g.id !== groupId);
+    if (activeGroup.datasetGroups.length <= 1) {
+      activeGroup.isOverlay = false;
+    }
+    // Recompute combined display names from remaining groups
+    if (activeGroup.datasetGroups.length > 0) {
+      activeGroup.name = activeGroup.datasetGroups.map((g) => g.name).filter(Boolean).join(" + ");
+      if (activeGroup.datasetGroups.some((g) => g.name_en)) {
+        activeGroup.name_en = activeGroup.datasetGroups.map((g) => g.name_en || g.name).filter(Boolean).join(" + ");
+      }
+      if (activeGroup.datasetGroups.some((g) => g.name_zh)) {
+        activeGroup.name_zh = activeGroup.datasetGroups.map((g) => g.name_zh || g.name).filter(Boolean).join(" + ");
+      }
+      if (activeGroup.focusedGroupId === groupId || !activeGroup.datasetGroups.some((g) => g.id === activeGroup.focusedGroupId)) {
+        return setFocusedDatasetGroup(win, activeGroup.datasetGroups[0].id, timeline);
+      }
+      return getFocusedDatasetGroup(win);
+    }
+  }
+  return null;
+}
+
 function stampOverlayLayerMetadata(layer, sourceGroup, overrideLevel = null) {
   if (!layer || typeof layer !== "object") return layer;
   const copy = { ...layer };
@@ -280,6 +602,9 @@ function stampOverlayLayerMetadata(layer, sourceGroup, overrideLevel = null) {
   }
   if (!copy._sourceGroupId && sourceGroup?.id) {
     copy._sourceGroupId = sourceGroup.id;
+  }
+  if (!copy.groupId) {
+    copy.groupId = copy._sourceGroupId || sourceGroup?.id || null;
   }
   if (copy._hasLevel === undefined) {
     copy._hasLevel = Boolean(
@@ -369,10 +694,50 @@ export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = 
       (Array.isArray(incomingCopy.levels) && incomingCopy.levels.length > 0))
   );
 
+  const existingDatasetGroups = Array.isArray(existingCopy.datasetGroups) && existingCopy.datasetGroups.length > 0
+    ? existingCopy.datasetGroups.map((g) => ({ ...g }))
+    : [createDatasetGroupDescriptor(existingCopy)];
+  const incomingDesc = createDatasetGroupDescriptor(incomingCopy, overrideLevel);
+  const existingDescIdx = existingDatasetGroups.findIndex((g) => g && g.id === incomingDesc.id);
+  const datasetGroups = [...existingDatasetGroups];
+  if (existingDescIdx !== -1) {
+    datasetGroups[existingDescIdx] = {
+      ...datasetGroups[existingDescIdx],
+      ...incomingDesc,
+      obsTimeline: datasetGroups[existingDescIdx].obsTimeline || incomingDesc.obsTimeline,
+      nwpTimeline: datasetGroups[existingDescIdx].nwpTimeline || incomingDesc.nwpTimeline,
+    };
+  } else {
+    datasetGroups.push(incomingDesc);
+  }
+
+  // Decide which group receives initial focus after overlay:
+  // If incoming is strictly finer observation cadence, or existing has no vertical level
+  // while incoming does, or both are NWP, focus incoming; otherwise keep current focus
+  // (e.g. Cloud 15m stays focused when overlaying 3h Surface; user can click any group to focus it).
+  const prevFocusedId = existingCopy.focusedGroupId || datasetGroups[0]?.id;
+  const prevFocusedDesc = datasetGroups.find((g) => g.id === prevFocusedId) || datasetGroups[0];
+  let shouldFocusIncoming = false;
+  if (incomingDesc.isObservation && prevFocusedDesc?.isObservation) {
+    const prevCadence = estimateCadenceMinutes(prevFocusedDesc.obsTimeline?.files || [], prevFocusedDesc.obsTimeline?.path || prevFocusedDesc.path || prevFocusedDesc.id);
+    const incCadence = estimateCadenceMinutes([], incomingDesc.path || incomingDesc.id);
+    if (incCadence < prevCadence || (!prevFocusedDesc.hasLevel && incomingDesc.hasLevel)) {
+      shouldFocusIncoming = true;
+    }
+  } else if (!incomingDesc.isObservation && !prevFocusedDesc?.isObservation) {
+    shouldFocusIncoming = true;
+  } else if (!prevFocusedDesc?.hasLevel && incomingDesc.hasLevel) {
+    shouldFocusIncoming = true;
+  }
+  const nextFocusedId = shouldFocusIncoming ? incomingDesc.id : prevFocusedId;
+  const activeFocusedDesc = datasetGroups.find((g) => g.id === nextFocusedId) || datasetGroups[0];
+
   const mergedGroup = {
     ...existingCopy,
     isOverlay: true,
     overlaidGroupIds,
+    datasetGroups,
+    focusedGroupId: activeFocusedDesc?.id || nextFocusedId,
     layers: mergedLayers,
     name: combineNames(existingCopy.name, incomingCopy.name),
     isObservation: Boolean(existingCopy.isObservation),
@@ -385,7 +750,15 @@ export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = 
     mergedGroup.name_zh = combineNames(existingCopy.name_zh || existingCopy.name, incomingCopy.name_zh || incomingCopy.name);
   }
 
-  if (incomingHasLevel) {
+  if (activeFocusedDesc?.hasLevel) {
+    mergedGroup.hasLevel = true;
+    mergedGroup.defaultLevel = activeFocusedDesc.level ?? activeFocusedDesc.defaultLevel ?? null;
+    if (Array.isArray(activeFocusedDesc.levels) && activeFocusedDesc.levels.length > 0) {
+      mergedGroup.levels = [...activeFocusedDesc.levels];
+    } else {
+      delete mergedGroup.levels;
+    }
+  } else if (incomingHasLevel) {
     mergedGroup.hasLevel = true;
     mergedGroup.defaultLevel = overrideLevel ?? incomingCopy.defaultLevel ?? existingCopy.defaultLevel ?? null;
     if (Array.isArray(incomingCopy.levels) && incomingCopy.levels.length > 0) {
@@ -409,25 +782,35 @@ export function applyOverlayPresetToWindow(win, incomingGroup, overrideLevel = n
     return { mergedGroup: win.activeGroup, addedLayers: win.activeGroup?.layers || [] };
   }
 
+  // Ensure existing group has a descriptor and snapshot its current timeline/level before merging
+  if (!Array.isArray(win.activeGroup.datasetGroups) || win.activeGroup.datasetGroups.length === 0) {
+    const baseDesc = createDatasetGroupDescriptor(win.activeGroup, win.level);
+    win.activeGroup.datasetGroups = [baseDesc];
+    win.activeGroup.focusedGroupId = baseDesc.id;
+  }
+  const existingTl = timelinesMap
+    ? (typeof timelinesMap.get === "function" ? timelinesMap.get(win.id) : timelinesMap[win.id])
+    : null;
+  snapshotFocusedGroupState(win, existingTl);
+
   const { mergedGroup, addedLayers } = mergePresetGroups(win.activeGroup, incomingGroup, overrideLevel);
   win.activeGroup = mergedGroup;
+  win.focusedGroupId = mergedGroup.focusedGroupId;
 
-  const incomingHasLevel = Boolean(
-    incomingGroup.hasLevel !== false &&
-    (incomingGroup.hasLevel === true ||
-      incomingGroup.defaultLevel != null ||
-      (Array.isArray(incomingGroup.levels) && incomingGroup.levels.length > 0))
-  );
-  if (incomingHasLevel) {
-    const nextLvl = overrideLevel ?? incomingGroup.defaultLevel ?? mergedGroup.defaultLevel;
+  const focusedDesc = getFocusedDatasetGroup(win);
+  if (focusedDesc?.hasLevel) {
+    const nextLvl = focusedDesc.level ?? focusedDesc.defaultLevel;
     if (nextLvl !== undefined && nextLvl !== null) {
       win.level = nextLvl;
     }
+  } else if (focusedDesc && focusedDesc.hasLevel === false) {
+    win.level = null;
   }
 
-  const locName = (getGlobalLocale() === "zh" && mergedGroup.name_zh)
+  const rawLocName = (getGlobalLocale() === "zh" && mergedGroup.name_zh)
     ? mergedGroup.name_zh
     : (mergedGroup.name || mergedGroup.name_en || mergedGroup.id);
+  const locName = resolveTitleTemplate(rawLocName, { model: win.model, level: win.level, entity: mergedGroup });
   win.title = locName;
   win.baseTitle = locName;
 

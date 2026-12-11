@@ -84,7 +84,8 @@ describe("V1: Preset Configuration in client/config.json", () => {
 
     const preset = cfg.presets.find((p) => p.id === "composite-ec-timeheight");
     expect(preset).toBeDefined();
-    expect(preset.name).toContain("EC Time-Height Profile");
+    expect(preset.name).toContain("Time-Height Profile");
+    expect(preset.name).toContain("ECMWF_HR");
     expect(preset.category).toBe("NWP Time-Height Profile");
     expect(preset.isObservation).toBe(false);
     expect(preset.hasLevel).toBe(false);

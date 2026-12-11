@@ -83,6 +83,7 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
         cfg.layerId = targetId;
         cfg.visible = isVisible;
         cfg.derivedFrom = cLayer.derivedFrom || stationLayerId;
+        cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
         cfg.sampleTimes = sampleTimes;
         cfg.resolved = cResolved;
         cfg.status = cResolved.status;
@@ -180,6 +181,7 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
           const stnLayerForFallback = getLayerById(stationLayerId, win);
           cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
           cfg.file = stnLayerForFallback?.file || win?.obsTime;
+          cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stnLayerForFallback?.groupId || activeGroup?.focusedGroupId || activeGroup?.id;
           if (existingDerived?.colormap) cfg.colormap = existingDerived.colormap;
           else if (snap?.colormap) cfg.colormap = snap.colormap;
           if (cfg.lineColor == null && existingDerived?.color) cfg.lineColor = existingDerived.color;
@@ -239,7 +241,9 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
         }
       }
     } else {
-      analyzeAndRenderSoundingContours(map, stations, curLevel, {}, win);
+      const stationLayer = getLayerById(stationLayerId, win);
+      const stnGroupId = stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
+      analyzeAndRenderSoundingContours(map, stations, curLevel, { groupId: stnGroupId, derivedFrom: stationLayerId }, win);
     }
   }
   if (win?.derivedContourSnapshots) win.derivedContourSnapshots = null;
@@ -303,6 +307,7 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
         cfg.layerId = targetId;
         cfg.visible = isVisible;
         cfg.derivedFrom = cLayer.derivedFrom || stationLayerId;
+        cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
         cfg.policy = cLayer.policy;
         cfg.tolerance = cLayer.tolerance;
         cfg.offset = cLayer.offset;
@@ -402,6 +407,7 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
           const stnLayerForFallback = getLayerById(stationLayerId, win);
           cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
           cfg.file = stnLayerForFallback?.file || win?.obsTime;
+          cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stnLayerForFallback?.groupId || activeGroup?.focusedGroupId || activeGroup?.id;
           if (existingDerived?.colormap) cfg.colormap = existingDerived.colormap;
           else if (snap?.colormap) cfg.colormap = snap.colormap;
           if (cfg.lineColor == null && existingDerived?.color) cfg.lineColor = existingDerived.color;
@@ -462,7 +468,8 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
     } else {
       const stationLayer = getLayerById(stationLayerId, win);
       if (shouldAutoDeriveDefaultSLP(stationLayer)) {
-        analyzeAndRenderSurfaceContours(map, stations, "SLP", {}, win);
+        const stnGroupId = stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
+        analyzeAndRenderSurfaceContours(map, stations, "SLP", { groupId: stnGroupId, derivedFrom: stationLayerId }, win);
       }
     }
   }
@@ -538,6 +545,7 @@ export async function loadUpperAirComposite(map, level = 500, obsTime = "2026082
     model: "UPPER_AIR",
     element: "PLOT",
     level: curLevel,
+    groupId: groupStationLayer?.groupId || groupStationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id || null,
     path,
     file: effectiveObsTime,
     obsTime: effectiveObsTime,
@@ -672,6 +680,7 @@ export async function loadObservationProduct(map, model, element, level, file, w
       model,
       element,
       level,
+      groupId: groupStationLayer?.groupId || groupStationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id || null,
       path,
       file: targetFile,
       obsTime: targetFile,

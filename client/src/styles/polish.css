@@ -382,7 +382,7 @@ html, body {
 [data-theme="brutalism"] #app .windows-grid { background: #111 !important; gap: 3px; }
 [data-theme="brutalism"] #app :is(.window-panel, .tabpanel, [role="tabpanel"]) { background: var(--bg-primary) !important; }
 
-[data-theme="brutalism"] #app :is(.panel, .legend-panel, .layer-row, .layer-item, .layer-config, .config-card, .radio-card,
+[data-theme="brutalism"] #app :is(.panel, .legend-panel, .dataset-group-card, .layer-row, .layer-item, .layer-config, .config-card, .radio-card,
   .config-editor-modal, .config-editor-panel, .help-modal-content, .help-modal-dialog, .cmd-palette-modal, .nav-dropdown-menu, .nav-layout-menu,
   .preset-dropdown, .preset-submenu, .layout-submenu, .tooltip, .status-cursor-probe) {
   background: var(--bg-panel) !important;
@@ -394,6 +394,7 @@ html, body {
 }
 [data-theme="brutalism"] #app :is(.panel, .config-editor-modal, .config-editor-panel, .help-modal-content, .help-modal-dialog, .cmd-palette-modal) { box-shadow: var(--shadow-3); }
 [data-theme="brutalism"] #app :is(.layer-row, .layer-item, .layer-config) { box-shadow: none; }
+[data-theme="brutalism"] #app .dataset-group-card.focused { background: #fff6bf !important; border-color: #111 !important; box-shadow: var(--shadow-1) !important; }
 [data-theme="brutalism"] #app .layer-row:hover { background: #fff6bf !important; border-color: #111 !important; }
 [data-theme="brutalism"] #app :is(.help-modal-overlay, .cmd-palette-overlay, .cmd-palette-backdrop, .config-editor-overlay) {
   background: rgba(17, 17, 17, 0.55);

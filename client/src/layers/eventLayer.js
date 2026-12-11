@@ -128,6 +128,7 @@ export async function loadEventLayer(map, layer = {}, win = null) {
     type: "event",
     model: layer.model || "SWAN",
     element: layer.element || eventType.toUpperCase(),
+    groupId: layer.groupId || layer._sourceGroupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
     path,
     file,
     eventType,

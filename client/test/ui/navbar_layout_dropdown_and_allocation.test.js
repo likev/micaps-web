@@ -47,6 +47,14 @@ describe("NavBar Layout Dropdown & Allocation Menu", () => {
     expect(navBarSrc).toContain('handleLayoutSelect(item.key, "model")');
   });
 
+  test("NavBar layout submenu provides hover bridge, close grace timer, and viewport flip guard", () => {
+    expect(navBarSrc).toContain(".layout-submenu::before");
+    expect(navBarSrc).toContain("scheduleLayoutSubmenuClose");
+    expect(navBarSrc).toContain("cancelLayoutSubmenuClose");
+    expect(navBarSrc).toContain("openLayoutSubmenu");
+    expect(navBarSrc).toContain("layout-submenu.flip-left");
+  });
+
   test("NavBar accepts layout props and callbacks and App.svelte passes them", () => {
     expect(navBarSrc).toContain('layout = "1x1"');
     expect(navBarSrc).toContain('autoAllocation = "none"');

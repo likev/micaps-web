@@ -104,8 +104,8 @@ function isLayerLevelCompatible(layer, level, group) {
   return true;
 }
 
-function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = false, isOverlayAdd = false, levelChanged = false } = {}) {
-  if (!win?._obsTimeline || freshObsLoad) return true;
+function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = false, isOverlayAdd = false, levelChanged = false, isLevelChange = false } = {}) {
+  if (!win?._obsTimeline || freshObsLoad || isLevelChange) return true;
   if (isOverlayAdd) {
     if (win._obsTimelinePath === obsPath) return true;
     const existingCadence = estimateCadenceMinutes(win._obsTimeline.files, win._obsTimelinePath);
@@ -125,6 +125,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     return;
   }
   const isOverlayAdd = Boolean(options?.overlay);
+  const isLevelChange = Boolean(options?.isLevelChange);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
     try {
@@ -241,15 +242,16 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         win.derivedContourSnapshots = null;
       }
     }
-    const groupDisplayName = localizeEntityName(group, getGlobalLocale()) || group.name;
+    const groupDisplayName = localizeEntityName(group, getGlobalLocale(), {
+      model: win?.model,
+      level: group.hasLevel !== false ? (level ?? win?.level ?? group.defaultLevel) : null,
+    }) || group.name;
     const titleName = group.hasLevel && level !== null
       ? groupDisplayName
-        // Rewrite the level prefix ("500 hPa ..." -> "700 hPa ...", space included)
-        .replace(/\d+\s*hPa/i, `${level} hPa`)
         // Drop any stale internal catalog-path suffix "(MODEL/ELEMENT/LEVEL)" from display names
         .replace(/\s*\((?:SURFACE|UPPER_AIR)\/[^)]*\)/i, "")
       : groupDisplayName;
-    updateWindowTitle(win, titleName);
+    updateWindowTitle(win, win.activeGroup === group ? null : titleName);
   }
   if (win && getActiveWindow() === win) {
     appState.update({
@@ -453,6 +455,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             ...render,
             id: targetId,
             layerId: targetId,
+            groupId: layer.groupId || layer._sourceGroupId || group.id,
             name: layer.name,
             path: obsPath,
             visible: layer.visible !== false,
@@ -561,6 +564,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             ...render,
             id: targetId,
             layerId: targetId,
+            groupId: layer.groupId || layer._sourceGroupId || group.id,
             name: layer.name,
             path: obsPath,
             visible: layer.visible !== false,
@@ -603,6 +607,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         await loadWeatherField(map, layer.model, layer.element, targetLevel, layerPeriod, {
           ...render,
           id: layer.id,
+          groupId: layer.groupId || layer._sourceGroupId || group.id,
           name: layer.name,
           path: layer.path,
           period: layerPeriod,
@@ -611,6 +616,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isObservation: isObs,
           isOverlay: isOverlayGroup,
           isOverlayAdd,
+          isLevelChange,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
           colormap: resolveColormap(group, render, targetLevel),
@@ -664,16 +670,16 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
 
         // 2. Sync observation timeline if this is primary, path changed, or finer-cadence overlay
         const levelChanged = !isTimeStep && !isOverlayAdd && Boolean(group.isObservation) && level !== null && (!win?._obsTimeline || win?._obsTimelinePath !== obsPath);
-        const isPrimaryObs = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, levelChanged });
+        const isPrimaryObs = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, levelChanged, isLevelChange });
         let file = win?.obsTime;
         if (typeof file === "string" && file.length === 14 && !file.includes(".")) {
           file = `${file}.000`;
           if (win) win.obsTime = file;
         }
-        if (isPrimaryObs && (!file || freshObsLoad || !win?._obsTimeline || levelChanged || isOverlayAdd)) {
+        if (isPrimaryObs && (!file || freshObsLoad || !win?._obsTimeline || levelChanged || isOverlayAdd || isLevelChange)) {
           file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
             forceLatest: freshObsLoad,
-            matchByTimestamp: isOverlayAdd,
+            matchByTimestamp: isOverlayAdd || isLevelChange,
           });
           if (win) {
             win.obsTime = file;

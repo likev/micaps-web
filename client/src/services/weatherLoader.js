@@ -56,6 +56,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
   const isVortDiv = isVOR || isDIV || isDerivedWind;
   const isOverlayGroup = Boolean(win?.activeGroup?.isOverlay || customOptions?.isOverlay);
   const isOverlayAdd = Boolean(customOptions?.isOverlayAdd);
+  const isLevelChange = Boolean(customOptions?.isLevelChange);
   const explicitObsFlag = customOptions?.isObservation;
   const isKnownObsModel = Boolean(
     model === "SWAN_PRODUCT" ||
@@ -167,7 +168,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
 
   let shouldSyncObsTimeline = false;
   if (isObservationProduct && dataPath) {
-    if (!win?._obsTimeline) {
+    if (!win?._obsTimeline || isLevelChange) {
       shouldSyncObsTimeline = true;
     } else if (isOverlayAdd) {
       if (win._obsTimelinePath === dataPath) {
@@ -188,10 +189,10 @@ export async function loadWeatherField(map, model, element, level, period, custo
       // file and resets the step length to its default. A vertical level/channel
       // step (Up/Down) or overlay add arrives here with isTimeStep=false too, but
       // must keep the user's step length and time position. Mirrors presetLoader's freshObsLoad.
-      const freshObsLoad = !isTimeStep && !isOverlayAdd && !win?._obsTimeline && !win?.obsTime;
+      const freshObsLoad = !isTimeStep && !isOverlayAdd && !isLevelChange && !win?._obsTimeline && !win?.obsTime;
       const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, win?.title || name, win, {
         forceLatest: freshObsLoad,
-        matchByTimestamp: isOverlayAdd,
+        matchByTimestamp: isOverlayAdd || isLevelChange,
         level: targetLevel,
       });
       if (win && syncFile) {
@@ -458,6 +459,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
       colormap: customOptions?.colormap || element,
       color: lineColor,
       visible: false,
+      groupId: customOptions?.groupId || customOptions?._sourceGroupId || existingLayer?.groupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
       derivedFrom: customOptions?.derivedFrom || (isVortDiv ? (hasLevel ? `wind-${model}-${level}` : `wind-${model}`) : undefined),
       policy: customOptions?.policy,
       tolerance: customOptions?.tolerance,
@@ -670,6 +672,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
       colormap,
       color: lineColor,
       visible: isVisible,
+      groupId: customOptions?.groupId || customOptions?._sourceGroupId || existingLayer?.groupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
       derivedFrom: customOptions?.derivedFrom || (isVortDiv ? (hasLevel ? `wind-${model}-${level}` : `wind-${model}`) : undefined),
       policy: customOptions?.policy,
       tolerance: customOptions?.tolerance,

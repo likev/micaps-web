@@ -134,9 +134,9 @@
           "type": "station"
         }
       ],
-      "name": "500 hPa Upper-Air Sounding",
-      "name_en": "500 hPa Upper-Air Sounding",
-      "name_zh": "500 hPa 高空探空综合图"
+      "name": "{level: 500 hPa} Upper-Air Sounding",
+      "name_en": "{level: 500 hPa} Upper-Air Sounding",
+      "name_zh": "{level: 500 hPa} 高空探空综合图"
     },
     {
       "category": "TlogP Observation",
@@ -283,9 +283,9 @@
           "type": "wind"
         }
       ],
-      "name": "500hPa Composite (HGT + RH + WIND)",
-      "name_en": "500hPa Composite (HGT + RH + WIND)",
-      "name_zh": "500hPa 综合分析 (高度+湿度+风场)"
+      "name": "{model-name: ECMWF_HR} {level: 500hPa} Composite (HGT + RH + WIND)",
+      "name_en": "{model-name: ECMWF_HR} {level: 500hPa} Composite (HGT + RH + WIND)",
+      "name_zh": "{model-name: ECMWF_HR} {level: 500hPa} 综合分析 (高度+湿度+风场)"
     },
     {
       "category": "NWP Synoptic Rain",
@@ -332,9 +332,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF Rain12",
-      "name_en": "ECMWF Rain12",
-      "name_zh": "ECMWF 12小时降水"
+      "name": "{model-name: ECMWF_HR} Rain12",
+      "name_en": "{model-name: ECMWF_HR} Rain12",
+      "name_zh": "{model-name: ECMWF_HR} 12小时降水"
     },
     {
       "category": "NWP Synoptic",
@@ -392,9 +392,9 @@
           "type": "wind"
         }
       ],
-      "name": "850hPa Low-Level Jet (HGT + TMP + WIND)",
-      "name_en": "850hPa Low-Level Jet (HGT + TMP + WIND)",
-      "name_zh": "850hPa 低空急流 (高度+气温+风场)"
+      "name": "{model-name: ECMWF_HR} {level: 850hPa} Low-Level Jet (HGT + TMP + WIND)",
+      "name_en": "{model-name: ECMWF_HR} {level: 850hPa} Low-Level Jet (HGT + TMP + WIND)",
+      "name_zh": "{model-name: ECMWF_HR} {level: 850hPa} 低空急流 (高度+气温+风场)"
     },
     {
       "category": "NWP Synoptic",
@@ -468,9 +468,9 @@
           "type": "wind"
         }
       ],
-      "name": "200hPa Jet Stream (HGT + WIND)",
-      "name_en": "200hPa Jet Stream (HGT + WIND)",
-      "name_zh": "200hPa 高空急流 (高度+风场)"
+      "name": "{model-name: ECMWF_HR} {level: 200hPa} Jet Stream (HGT + WIND)",
+      "name_en": "{model-name: ECMWF_HR} {level: 200hPa} Jet Stream (HGT + WIND)",
+      "name_zh": "{model-name: ECMWF_HR} {level: 200hPa} 高空急流 (高度+风场)"
     },
     {
       "category": "NWP Synoptic",
@@ -500,9 +500,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF Sea Level Pressure (SLP)",
-      "name_en": "ECMWF Sea Level Pressure (SLP)",
-      "name_zh": "ECMWF 海平面气压场"
+      "name": "{model-name: ECMWF_HR} Sea Level Pressure (SLP)",
+      "name_en": "{model-name: ECMWF_HR} Sea Level Pressure (SLP)",
+      "name_zh": "{model-name: ECMWF_HR} 海平面气压场"
     },
     {
       "category": "NWP Synoptic",
@@ -531,9 +531,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF 2m Temperature (T2m)",
-      "name_en": "ECMWF 2m Temperature (T2m)",
-      "name_zh": "ECMWF 2米气温"
+      "name": "{model-name: ECMWF_HR} 2m Temperature (T2m)",
+      "name_en": "{model-name: ECMWF_HR} 2m Temperature (T2m)",
+      "name_zh": "{model-name: ECMWF_HR} 2米气温"
     },
     {
       "divider": true,
@@ -597,9 +597,9 @@
           "visible": true
         }
       ],
-      "name": "EC Time-Height Profile (RH+T+VVEL+Wind)",
-      "name_en": "EC Time-Height Profile (RH+T+VVEL+Wind)",
-      "name_zh": "ECMWF 时间-高度剖面 (RH+T+VVEL+Wind)"
+      "name": "{model-name: ECMWF_HR} Time-Height Profile (RH+T+VVEL+Wind)",
+      "name_en": "{model-name: ECMWF_HR} Time-Height Profile (RH+T+VVEL+Wind)",
+      "name_zh": "{model-name: ECMWF_HR} 时间-高度剖面 (RH+T+VVEL+Wind)"
     },
     {
       "category": "NWP Line-Height Profile",
@@ -660,9 +660,9 @@
           "visible": true
         }
       ],
-      "name": "EC Line-Height Cross-Section (RH+T+VVEL+Wind)",
-      "name_en": "EC Line-Height Cross-Section (RH+T+VVEL+Wind)",
-      "name_zh": "ECMWF 空间剖面 (RH+T+VVEL+Wind)"
+      "name": "{model-name: ECMWF_HR} Line-Height Cross-Section (RH+T+VVEL+Wind)",
+      "name_en": "{model-name: ECMWF_HR} Line-Height Cross-Section (RH+T+VVEL+Wind)",
+      "name_zh": "{model-name: ECMWF_HR} 空间剖面 (RH+T+VVEL+Wind)"
     },
     {
       "category": "NWP Time-Distance Profile",
@@ -715,9 +715,9 @@
           "visible": true
         }
       ],
-      "name": "EC Time-Line Hovmoller (RH+T+VVEL+Wind @ level)",
-      "name_en": "EC Time-Line Hovmoller (RH+T+VVEL+Wind @ level)",
-      "name_zh": "ECMWF 纬度-时间 Hovmöller (RH+T+VVEL+Wind)"
+      "name": "{model-name: ECMWF_HR} Time-Line Hovmoller (RH+T+VVEL+Wind @ level)",
+      "name_en": "{model-name: ECMWF_HR} Time-Line Hovmoller (RH+T+VVEL+Wind @ level)",
+      "name_zh": "{model-name: ECMWF_HR} 纬度-时间 Hovmöller (RH+T+VVEL+Wind)"
     },
     {
       "divider": true,
@@ -874,9 +874,9 @@
           "type": "contour"
         }
       ],
-      "name": "NWP Derived Stability & Severe Indices (ECMWF)",
-      "name_en": "NWP Derived Stability & Severe Indices (ECMWF)",
-      "name_zh": "ECMWF 对流不稳定与强天气指数"
+      "name": "{model-name: ECMWF_HR} Derived Stability & Severe Indices",
+      "name_en": "{model-name: ECMWF_HR} Derived Stability & Severe Indices",
+      "name_zh": "{model-name: ECMWF_HR} 对流不稳定与强天气指数"
     },
     {
       "category": "Upper-Air Observations",
@@ -1130,9 +1130,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived K-Index (ECMWF)",
-      "name_en": "Derived K-Index (ECMWF)",
-      "name_zh": "ECMWF 推算 K指数"
+      "name": "{model-name: ECMWF_HR} Derived K-Index",
+      "name_en": "{model-name: ECMWF_HR} Derived K-Index",
+      "name_zh": "{model-name: ECMWF_HR} 推算 K指数"
     },
     {
       "category": "Derived Diagnostics",
@@ -1153,9 +1153,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived Showalter Index (ECMWF)",
-      "name_en": "Derived Showalter Index (ECMWF)",
-      "name_zh": "ECMWF 推算 沙氏指数 (SI)"
+      "name": "{model-name: ECMWF_HR} Derived Showalter Index",
+      "name_en": "{model-name: ECMWF_HR} Derived Showalter Index",
+      "name_zh": "{model-name: ECMWF_HR} 推算 沙氏指数 (SI)"
     },
     {
       "category": "Derived Diagnostics",
@@ -1176,9 +1176,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived Lifted Index (ECMWF)",
-      "name_en": "Derived Lifted Index (ECMWF)",
-      "name_zh": "ECMWF 推算 抬升指数 (LI)"
+      "name": "{model-name: ECMWF_HR} Derived Lifted Index",
+      "name_en": "{model-name: ECMWF_HR} Derived Lifted Index",
+      "name_zh": "{model-name: ECMWF_HR} 推算 抬升指数 (LI)"
     },
     {
       "category": "Derived Diagnostics",
@@ -1199,9 +1199,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived SWEAT Index (ECMWF)",
-      "name_en": "Derived SWEAT Index (ECMWF)",
-      "name_zh": "ECMWF 推算 强天气威胁指数 (SWEAT)"
+      "name": "{model-name: ECMWF_HR} Derived SWEAT Index",
+      "name_en": "{model-name: ECMWF_HR} Derived SWEAT Index",
+      "name_zh": "{model-name: ECMWF_HR} 推算 强天气威胁指数 (SWEAT)"
     },
     {
       "category": "Derived Diagnostics",
@@ -1222,9 +1222,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived Total Totals TT (ECMWF)",
-      "name_en": "Derived Total Totals TT (ECMWF)",
-      "name_zh": "ECMWF 推算 总全指数 (TT)"
+      "name": "{model-name: ECMWF_HR} Derived Total Totals TT",
+      "name_en": "{model-name: ECMWF_HR} Derived Total Totals TT",
+      "name_zh": "{model-name: ECMWF_HR} 推算 总全指数 (TT)"
     },
     {
       "category": "Derived Diagnostics",
@@ -1246,9 +1246,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived Vertical Wind Shear (ECMWF)",
-      "name_en": "Derived Vertical Wind Shear (ECMWF)",
-      "name_zh": "ECMWF 推算 垂直风切变"
+      "name": "{model-name: ECMWF_HR} Derived Vertical Wind Shear",
+      "name_en": "{model-name: ECMWF_HR} Derived Vertical Wind Shear",
+      "name_zh": "{model-name: ECMWF_HR} 推算 垂直风切变"
     },
     {
       "category": "Derived Diagnostics",
@@ -1270,9 +1270,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived 1000-500hPa Thickness (ECMWF)",
-      "name_en": "Derived 1000-500hPa Thickness (ECMWF)",
-      "name_zh": "ECMWF 推算 1000-500hPa 厚度"
+      "name": "{model-name: ECMWF_HR} Derived 1000-500hPa Thickness",
+      "name_en": "{model-name: ECMWF_HR} Derived 1000-500hPa Thickness",
+      "name_zh": "{model-name: ECMWF_HR} 推算 1000-500hPa 厚度"
     },
     {
       "category": "Derived Diagnostics",
@@ -1294,9 +1294,9 @@
           "type": "contour"
         }
       ],
-      "name": "Derived T850-500 Lapse Rate (ECMWF)",
-      "name_en": "Derived T850-500 Lapse Rate (ECMWF)",
-      "name_zh": "ECMWF 推算 850-500hPa 温差"
+      "name": "{model-name: ECMWF_HR} Derived T850-500 Lapse Rate",
+      "name_en": "{model-name: ECMWF_HR} Derived T850-500 Lapse Rate",
+      "name_zh": "{model-name: ECMWF_HR} 推算 850-500hPa 温差"
     },
     {
       "category": "Derived Diagnostics",
@@ -1690,9 +1690,9 @@
           "type": "contour"
         }
       ],
-      "name": "850hPa Sounding 24h Temperature Variation",
-      "name_en": "850hPa Sounding 24h Temperature Variation",
-      "name_zh": "850hPa 探空 24小时变温"
+      "name": "{level: 850hPa} Sounding 24h Temperature Variation",
+      "name_en": "{level: 850hPa} Sounding 24h Temperature Variation",
+      "name_zh": "{level: 850hPa} 探空 24小时变温"
     },
     {
       "category": "Upper-Air Observations",
@@ -1725,9 +1725,9 @@
           "type": "contour"
         }
       ],
-      "name": "850hPa Sounding 48h Temperature Variation",
-      "name_en": "850hPa Sounding 48h Temperature Variation",
-      "name_zh": "850hPa 探空 48小时变温"
+      "name": "{level: 850hPa} Sounding 48h Temperature Variation",
+      "name_en": "{level: 850hPa} Sounding 48h Temperature Variation",
+      "name_zh": "{level: 850hPa} 探空 48小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -1748,9 +1748,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF Surface 24h Temperature Variation",
-      "name_en": "ECMWF Surface 24h Temperature Variation",
-      "name_zh": "ECMWF 地面 24小时变温"
+      "name": "{model-name: ECMWF_HR} Surface 24h Temperature Variation",
+      "name_en": "{model-name: ECMWF_HR} Surface 24h Temperature Variation",
+      "name_zh": "{model-name: ECMWF_HR} 地面 24小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -1771,9 +1771,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF Surface 48h Temperature Variation",
-      "name_en": "ECMWF Surface 48h Temperature Variation",
-      "name_zh": "ECMWF 地面 48小时变温"
+      "name": "{model-name: ECMWF_HR} Surface 48h Temperature Variation",
+      "name_en": "{model-name: ECMWF_HR} Surface 48h Temperature Variation",
+      "name_zh": "{model-name: ECMWF_HR} 地面 48小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -1796,9 +1796,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF 850hPa 24h Temperature Variation",
-      "name_en": "ECMWF 850hPa 24h Temperature Variation",
-      "name_zh": "ECMWF 850hPa 24小时变温"
+      "name": "{model-name: ECMWF_HR} {level: 850hPa} 24h Temperature Variation",
+      "name_en": "{model-name: ECMWF_HR} {level: 850hPa} 24h Temperature Variation",
+      "name_zh": "{model-name: ECMWF_HR} {level: 850hPa} 24小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -1821,9 +1821,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF 850hPa 48h Temperature Variation",
-      "name_en": "ECMWF 850hPa 48h Temperature Variation",
-      "name_zh": "ECMWF 850hPa 48小时变温"
+      "name": "{model-name: ECMWF_HR} {level: 850hPa} 48h Temperature Variation",
+      "name_en": "{model-name: ECMWF_HR} {level: 850hPa} 48h Temperature Variation",
+      "name_zh": "{model-name: ECMWF_HR} {level: 850hPa} 48小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -1840,9 +1840,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF 24h Sea Level Pressure Variation",
-      "name_en": "ECMWF 24h Sea Level Pressure Variation",
-      "name_zh": "ECMWF 24小时变压"
+      "name": "{model-name: ECMWF_HR} 24h Sea Level Pressure Variation",
+      "name_en": "{model-name: ECMWF_HR} 24h Sea Level Pressure Variation",
+      "name_zh": "{model-name: ECMWF_HR} 24小时变压"
     },
     {
       "category": "Derived Diagnostics",
@@ -1859,9 +1859,9 @@
           "type": "contour"
         }
       ],
-      "name": "ECMWF 48h Sea Level Pressure Variation",
-      "name_en": "ECMWF 48h Sea Level Pressure Variation",
-      "name_zh": "ECMWF 48小时变压"
+      "name": "{model-name: ECMWF_HR} 48h Sea Level Pressure Variation",
+      "name_en": "{model-name: ECMWF_HR} 48h Sea Level Pressure Variation",
+      "name_zh": "{model-name: ECMWF_HR} 48小时变压"
     },
     {
       "category": "Derived Diagnostics",
@@ -1981,9 +1981,9 @@
         }
       ],
       "level": 850,
-      "name": "850hPa Sounding 24h Temperature Variation",
-      "name_en": "850hPa Sounding 24h Temperature Variation",
-      "name_zh": "850hPa 探空 24小时变温"
+      "name": "{level: 850hPa} Sounding 24h Temperature Variation",
+      "name_en": "{level: 850hPa} Sounding 24h Temperature Variation",
+      "name_zh": "{level: 850hPa} 探空 24小时变温"
     },
     {
       "category": "Derived Diagnostics",
@@ -2007,9 +2007,9 @@
         }
       ],
       "level": 850,
-      "name": "850hPa Sounding 48h Temperature Variation",
-      "name_en": "850hPa Sounding 48h Temperature Variation",
-      "name_zh": "850hPa 探空 48小时变温"
+      "name": "{level: 850hPa} Sounding 48h Temperature Variation",
+      "name_en": "{level: 850hPa} Sounding 48h Temperature Variation",
+      "name_zh": "{level: 850hPa} 探空 48小时变温"
     },
     {
       "category": "Multi-Time Recipes",
@@ -2136,9 +2136,9 @@
           "type": "contour"
         }
       ],
-      "name": "NWP 24h Synoptic Variation (ECMWF 850 T-var + SLP-var)",
-      "name_en": "NWP 24h Synoptic Variation (ECMWF 850 T-var + SLP-var)",
-      "name_zh": "数值预报 24小时综合变压变温 (ECMWF 850)"
+      "name": "{model-name: ECMWF_HR} 24h Synoptic Variation (850 T-var + SLP-var)",
+      "name_en": "{model-name: ECMWF_HR} 24h Synoptic Variation (850 T-var + SLP-var)",
+      "name_zh": "{model-name: ECMWF_HR} 24小时综合变压变温 (850)"
     },
     {
       "category": "Multi-Time Recipes",
@@ -2173,9 +2173,9 @@
           "type": "contour"
         }
       ],
-      "name": "NWP 48h Synoptic Variation (ECMWF 850 T-var + SLP-var)",
-      "name_en": "NWP 48h Synoptic Variation (ECMWF 850 T-var + SLP-var)",
-      "name_zh": "数值预报 48小时综合变压变温 (ECMWF 850)"
+      "name": "{model-name: ECMWF_HR} 48h Synoptic Variation (850 T-var + SLP-var)",
+      "name_en": "{model-name: ECMWF_HR} 48h Synoptic Variation (850 T-var + SLP-var)",
+      "name_zh": "{model-name: ECMWF_HR} 48小时综合变压变温 (850)"
     },
     {
       "category": "数值预报高影响要素 (High-Impact NWP Fields)",
@@ -2205,9 +2205,9 @@
         1000
       ],
       "id": "preset-ecmwf_pvort",
-      "name": "ECMWF Potential Vorticity (PVORT 10-1000hPa)",
-      "name_en": "ECMWF Potential Vorticity (PVORT 10-1000hPa)",
-      "name_zh": "位涡多层分析 (10-1000hPa)",
+      "name": "{model-name: ECMWF_HR} {level: 500hPa} Potential Vorticity (PVORT 10-1000hPa)",
+      "name_en": "{model-name: ECMWF_HR} {level: 500hPa} Potential Vorticity (PVORT 10-1000hPa)",
+      "name_zh": "{model-name: ECMWF_HR} {level: 500hPa} 位涡多层分析 (10-1000hPa)",
       "layers": [
         {
           "id": "layer-ecmwf_pvort",
@@ -2251,9 +2251,9 @@
         15
       ],
       "id": "preset-fy4b_china_grouped",
-      "name": "FY-4B CHINA Multi-Channel (15 Channels)",
-      "name_en": "FY-4B CHINA Multi-Channel (15 Channels)",
-      "name_zh": "风云四号B星中国区 (15通道)",
+      "name": "FY-4B CHINA ({level: Ch12})",
+      "name_en": "FY-4B CHINA ({level: Ch12})",
+      "name_zh": "风云四号B星中国区 ({level: Ch12})",
       "isObservation": true,
       "layers": [
         {
@@ -2297,9 +2297,9 @@
         15
       ],
       "id": "preset-fy4b_disk_grouped",
-      "name": "FY-4B DISK Multi-Channel (15 Channels)",
-      "name_en": "FY-4B DISK Multi-Channel (15 Channels)",
-      "name_zh": "风云四号B星全圆盘 (15通道)",
+      "name": "FY-4B DISK ({level: Ch12})",
+      "name_en": "FY-4B DISK ({level: Ch12})",
+      "name_zh": "风云四号B星全圆盘 ({level: Ch12})",
       "isObservation": true,
       "layers": [
         {
@@ -4965,9 +4965,9 @@
       "category_zh": "强对流与短临",
       "hasLevel": true,
       "id": "preset-swan_tdmosaic",
-      "name": "TDMOSAIC (3D Volume)",
-      "name_en": "TDMOSAIC (3D Volume)",
-      "name_zh": "3D雷达反射率三维拼图",
+      "name": "TDMOSAIC 3D ({level: 500 m})",
+      "name_en": "TDMOSAIC 3D ({level: 500 m})",
+      "name_zh": "3D雷达反射率三维拼图 ({level: 500 m})",
       "isObservation": true,
       "layers": [
         {
@@ -5441,9 +5441,9 @@
       "category_zh": "数值预报高影响要素",
       "hasLevel": false,
       "id": "preset-grapes_gfs_cape",
-      "name": "GRAPES_GFS CAPE",
-      "name_en": "GRAPES_GFS CAPE",
-      "name_zh": "GRAPES_GFS对流有效位能",
+      "name": "{model-name: GRAPES_GFS} CAPE",
+      "name_en": "{model-name: GRAPES_GFS} CAPE",
+      "name_zh": "{model-name: GRAPES_GFS} 对流有效位能",
       "isObservation": false,
       "layers": [
         {
@@ -5471,9 +5471,9 @@
       "category_zh": "数值预报高影响要素",
       "hasLevel": false,
       "id": "preset-grapes_gfs_cin",
-      "name": "GRAPES_GFS CIN",
-      "name_en": "GRAPES_GFS CIN",
-      "name_zh": "GRAPES_GFS对流抑制能量",
+      "name": "{model-name: GRAPES_GFS} CIN",
+      "name_en": "{model-name: GRAPES_GFS} CIN",
+      "name_zh": "{model-name: GRAPES_GFS} 对流抑制能量",
       "isObservation": false,
       "layers": [
         {
@@ -5501,9 +5501,9 @@
       "category_zh": "数值预报高影响要素",
       "hasLevel": false,
       "id": "preset-grapes_gfs_dcape",
-      "name": "GRAPES_GFS DCAPE",
-      "name_en": "GRAPES_GFS DCAPE",
-      "name_zh": "GRAPES_GFS下沉对流有效位能",
+      "name": "{model-name: GRAPES_GFS} DCAPE",
+      "name_en": "{model-name: GRAPES_GFS} DCAPE",
+      "name_zh": "{model-name: GRAPES_GFS} 下沉对流有效位能",
       "isObservation": false,
       "layers": [
         {
@@ -5531,9 +5531,9 @@
       "category_zh": "数值预报高影响要素",
       "hasLevel": false,
       "id": "preset-grapes_gfs_sweat",
-      "name": "GRAPES_GFS SWEAT_INDEX",
-      "name_en": "GRAPES_GFS SWEAT_INDEX",
-      "name_zh": "GRAPES_GFS强天气威胁指数",
+      "name": "{model-name: GRAPES_GFS} SWEAT_INDEX",
+      "name_en": "{model-name: GRAPES_GFS} SWEAT_INDEX",
+      "name_zh": "{model-name: GRAPES_GFS} 强天气威胁指数",
       "isObservation": false,
       "layers": [
         {
@@ -5561,9 +5561,9 @@
       "category_zh": "数值预报高影响要素",
       "hasLevel": false,
       "id": "preset-grapes_gfs_k_index",
-      "name": "GRAPES_GFS K_INDEX",
-      "name_en": "GRAPES_GFS K_INDEX",
-      "name_zh": "GRAPES_GFS K指数",
+      "name": "{model-name: GRAPES_GFS} K_INDEX",
+      "name_en": "{model-name: GRAPES_GFS} K_INDEX",
+      "name_zh": "{model-name: GRAPES_GFS} K指数",
       "isObservation": false,
       "layers": [
         {
@@ -5611,7 +5611,12 @@
             "showFill": false,
             "showLine": false
           },
-          "bounds": [45, 5, 155, 55]
+          "bounds": [
+            45,
+            5,
+            155,
+            55
+          ]
         }
       ]
     },
@@ -5650,9 +5655,9 @@
       "category_zh": "气象卫星遥感",
       "hasLevel": true,
       "id": "preset-fy2g_amv_ir1",
-      "name": "AMV IR1 (Wind Barbs)",
-      "name_en": "AMV IR1 (Wind Barbs)",
-      "name_zh": "云导风IR1",
+      "name": "AMV IR1 ({level: 200 hPa} Wind Barbs)",
+      "name_en": "AMV IR1 ({level: 200 hPa} Wind Barbs)",
+      "name_zh": "云导风IR1 ({level: 200 hPa})",
       "isObservation": true,
       "layers": [
         {
@@ -5690,9 +5695,9 @@
       "category_zh": "气象卫星遥感",
       "hasLevel": true,
       "id": "preset-fy2g_amv_ir3",
-      "name": "AMV IR3 (Wind Barbs)",
-      "name_en": "AMV IR3 (Wind Barbs)",
-      "name_zh": "云导风IR3",
+      "name": "AMV IR3 ({level: 200 hPa} Wind Barbs)",
+      "name_en": "AMV IR3 ({level: 200 hPa} Wind Barbs)",
+      "name_zh": "云导风IR3 ({level: 200 hPa})",
       "isObservation": true,
       "layers": [
         {

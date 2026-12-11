@@ -2,7 +2,17 @@
 import { formatObsTimestamp, formatForecastValidTime } from "../../utils/formatters.js";
 import { getActiveTab } from "./tabsStore.js";
 import { DEFAULT_MODELS } from "../../lib/stores/tabsCore.js";
-import { getGlobalLocale, localizeEntityName, splitBilingualString } from "../../lib/stores/i18nCore.js";
+import {
+  getGlobalLocale,
+  getRawLocalizedEntityName,
+  localizeEntityName,
+  splitBilingualString,
+} from "../../lib/stores/i18nCore.js";
+import {
+  hasModelTemplate,
+  hasLevelTemplate,
+  resolveTitleTemplate,
+} from "../../utils/titleTemplate.js";
 
 let defaultTabResolver = null;
 
@@ -14,13 +24,47 @@ export function computeFullWindowTitle(win, baseText = null, isModelAlloc = null
   if (!win) return "";
   const locale = typeof getGlobalLocale === "function" ? getGlobalLocale() : "en";
   let base = (baseText !== null && baseText !== undefined) ? baseText : null;
+  let templateHasModel = false;
+  let templateHasLevel = false;
+
   if (!base) {
-    base = win.activeGroup ? localizeEntityName(win.activeGroup, locale) : (win.baseTitle || win.title || "");
+    if (win.activeGroup?.isOverlay && Array.isArray(win.activeGroup.datasetGroups) && win.activeGroup.datasetGroups.length > 1) {
+      const parts = win.activeGroup.datasetGroups
+        .map((desc) => {
+          const raw = getRawLocalizedEntityName(desc, locale);
+          if (hasModelTemplate(raw)) templateHasModel = true;
+          if (hasLevelTemplate(raw)) templateHasLevel = true;
+          const descLevel = desc.hasLevel !== false ? (desc.level ?? desc.defaultLevel) : null;
+          return resolveTitleTemplate(raw, { model: desc.model, level: descLevel, entity: desc });
+        })
+        .filter(Boolean);
+      base = parts.join(" + ");
+    } else if (win.activeGroup) {
+      const raw = getRawLocalizedEntityName(win.activeGroup, locale);
+      templateHasModel = hasModelTemplate(raw);
+      templateHasLevel = hasLevelTemplate(raw);
+      const effectiveLevel = win.activeGroup.hasLevel !== false ? (win.level ?? win.activeGroup.level ?? win.activeGroup.defaultLevel) : null;
+      const effectiveModel = win.model || win.activeGroup.model || null;
+      base = resolveTitleTemplate(raw, { model: effectiveModel, level: effectiveLevel, entity: win.activeGroup });
+    } else {
+      base = win.baseTitle || win.title || "";
+    }
+  } else {
+    templateHasModel = hasModelTemplate(base);
+    templateHasLevel = hasLevelTemplate(base);
+    const effectiveLevel = win.activeGroup?.hasLevel !== false ? (win.level ?? win.activeGroup?.defaultLevel) : null;
+    base = resolveTitleTemplate(base, { model: win.model, level: effectiveLevel, entity: win.activeGroup });
+    if (!templateHasModel && win.activeGroup) {
+      const rawGroup = getRawLocalizedEntityName(win.activeGroup, locale);
+      if (hasModelTemplate(rawGroup) && win.model && base.toUpperCase().includes(String(win.model).toUpperCase())) {
+        templateHasModel = true;
+      }
+    }
   }
   if (!base) return "";
   base = splitBilingualString(base, locale);
-  if (win.activeGroup?.hasLevel && win.level != null && /\d+\s*hPa/i.test(base)) {
-    base = base.replace(/\d+\s*hPa/i, `${win.level} hPa`);
+  if (!templateHasLevel && win.activeGroup?.hasLevel && win.level != null && /(?<!-)\b\d+\s*hPa/i.test(base)) {
+    base = base.replace(/(?<!-)\b\d+\s*hPa/i, `${win.level} hPa`);
   }
 
   // Strip any stale "Wn: " window prefix so drag-reorder never bakes it in.
@@ -43,7 +87,7 @@ export function computeFullWindowTitle(win, baseText = null, isModelAlloc = null
     ? Boolean(isModelAlloc)
     : Boolean(tab?.autoAllocation === "model" || win.autoAllocation === "model");
 
-  if (effectiveModelAlloc && win.model && !isObs) {
+  if (!templateHasModel && effectiveModelAlloc && win.model && !isObs) {
     for (const m of DEFAULT_MODELS) {
       base = base.replace(new RegExp(`\\s*\\(${m}\\)`, "gi"), "").trim();
     }
