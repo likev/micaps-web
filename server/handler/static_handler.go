@@ -368,6 +368,9 @@ func (h *StaticHandler) SPAHandler(w http.ResponseWriter, r *http.Request) {
 
 	info, err := os.Stat(path)
 	if err == nil && !info.IsDir() {
+		if strings.EqualFold(filepath.Base(path), "index.html") {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		http.ServeFile(w, r, path)
 		return
 	}
@@ -401,6 +404,7 @@ func (h *StaticHandler) SPAHandler(w http.ResponseWriter, r *http.Request) {
 	// Fallback to index.html for SPA routes
 	indexPath := filepath.Join(distDir, "index.html")
 	if _, err := os.Stat(indexPath); err == nil {
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, indexPath)
 		return
 	}

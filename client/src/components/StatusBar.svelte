@@ -261,7 +261,7 @@
         <div id="sl-time-valid-label" class="valid-label">
           {#if currentCycle}
             <span class="valid-prefix">{isZh ? "有效:" : "Valid:"}</span>
-            <strong class="valid-value">{formatForecastValidTime(currentCycle, activePeriod)}</strong>
+            <strong class="valid-value">{formatForecastValidTime(currentCycle, activePeriod, { includeLead: false })}</strong>
           {:else}
             --
           {/if}

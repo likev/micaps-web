@@ -148,3 +148,50 @@ func TestStatusHandler_IncludesPrefetchAndThCache(t *testing.T) {
 		}
 	}
 }
+
+func TestSPAHandler_IndexHTMLNoCache(t *testing.T) {
+	tempDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tempDir, "index.html"), []byte("<!doctype html><html></html>"), 0644); err != nil {
+		t.Fatalf("failed to write index.html: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(tempDir, "assets"), 0755); err != nil {
+		t.Fatalf("failed to mkdir assets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "assets", "app-abc123.js"), []byte("console.log(1);"), 0644); err != nil {
+		t.Fatalf("failed to write asset: %v", err)
+	}
+
+	h := &StaticHandler{Cfg: &config.Config{StaticDir: tempDir}}
+
+	for _, urlPath := range []string{"/", "/some/spa/route"} {
+		req := httptest.NewRequest("GET", urlPath, nil)
+		rec := httptest.NewRecorder()
+		h.SPAHandler(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200 OK, got %d", urlPath, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: expected Cache-Control=no-cache, got %q", urlPath, got)
+		}
+	}
+
+	reqIdx := httptest.NewRequest("GET", "/index.html", nil)
+	recIdx := httptest.NewRecorder()
+	h.SPAHandler(recIdx, reqIdx)
+	if recIdx.Code != http.StatusMovedPermanently && recIdx.Code != http.StatusOK {
+		t.Fatalf("/index.html: expected 301 or 200, got %d", recIdx.Code)
+	}
+	if got := recIdx.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Errorf("/index.html: expected Cache-Control=no-cache, got %q", got)
+	}
+
+	reqAsset := httptest.NewRequest("GET", "/assets/app-abc123.js", nil)
+	recAsset := httptest.NewRecorder()
+	h.SPAHandler(recAsset, reqAsset)
+	if recAsset.Code != http.StatusOK {
+		t.Fatalf("asset: expected 200 OK, got %d", recAsset.Code)
+	}
+	if got := recAsset.Header().Get("Cache-Control"); got == "no-cache" {
+		t.Errorf("hashed asset should not force no-cache, got %q", got)
+	}
+}

@@ -51,6 +51,10 @@ describe("Meteorological Parameter and Date/Time Formatters", () => {
     expect(valid).toContain("2026-08-29");
     expect(valid).toContain("12:00");
     expect(valid).toContain("(+024h)");
+
+    const validNoLead = formatForecastValidTime("2026082812.000", 24, { includeLead: false });
+    expect(validNoLead).toBe("2026-08-29 12:00 (UTC+8)");
+    expect(validNoLead).not.toContain("(+024h)");
   });
 
   test("formatContourLabel formats geopotential height in decameters (dam) and other elements", () => {

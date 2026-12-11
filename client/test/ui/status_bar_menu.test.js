@@ -44,6 +44,7 @@ describe("Item 5 & 6: StatusBar Component & Layer Toggle UI", () => {
     expect(statusBarSrc).toContain('id="sl-select-forecast-cycle"');
     expect(statusBarSrc).toContain('id="sl-time-valid-label"');
     expect(statusBarSrc).toContain('class="valid-label"');
+    expect(statusBarSrc).toContain('formatForecastValidTime(currentCycle, activePeriod, { includeLead: false })');
     expect(statusBarSrc).not.toContain('id="sl-time-lead-wrapper"');
     expect(statusBarSrc).not.toContain('status.validStep');
     expect(statusBarSrc).not.toContain('status.realTimeObs');

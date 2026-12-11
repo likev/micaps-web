@@ -132,8 +132,9 @@ export function formatForecastInitTime(cycleStr = "") {
   return cycleStr;
 }
 
-export function formatForecastValidTime(cycleStr = "", leadHours = 0) {
-  if (!cycleStr) return `Analysis + ${leadHours}h`;
+export function formatForecastValidTime(cycleStr = "", leadHours = 0, options = {}) {
+  const includeLead = options?.includeLead !== false;
+  if (!cycleStr) return includeLead ? `Analysis + ${leadHours}h` : "--";
   const raw = cycleStr.includes("/") ? cycleStr.split("/").pop() : cycleStr;
   const digits = raw.split(".")[0].replace(/\D/g, "");
   if (digits.length >= 8) {
@@ -148,8 +149,9 @@ export function formatForecastValidTime(cycleStr = "", leadHours = 0) {
     const vm = pad(validDate.getUTCMonth() + 1);
     const vd = pad(validDate.getUTCDate());
     const vh = pad(validDate.getUTCHours());
-    return `${vy}-${vm}-${vd} ${vh}:00 (UTC+8) (+${String(leadHours).padStart(3, "0")}h)`;
+    const base = `${vy}-${vm}-${vd} ${vh}:00 (UTC+8)`;
+    return includeLead ? `${base} (+${String(leadHours).padStart(3, "0")}h)` : base;
   }
-  return `Analysis + ${leadHours}h`;
+  return includeLead ? `Analysis + ${leadHours}h` : "--";
 }
 
