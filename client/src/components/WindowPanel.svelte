@@ -60,7 +60,9 @@
     !allWeatherMissing && missingLayers.length > 0 ? missingLayers : []
   );
   let missingPeriodLabel = $derived.by(() => {
-    const p = missingLayers[0]?.period ?? win?.period;
+    const ml = missingLayers[0];
+    if (!ml || win?.isObservation || ml.isObservation) return "";
+    const p = ml.period ?? win?.period;
     if (p === null || p === undefined || isNaN(Number(p))) return "";
     return `+${String(Math.round(Number(p))).padStart(3, "0")}h`;
   });

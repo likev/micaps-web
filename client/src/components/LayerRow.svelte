@@ -257,7 +257,7 @@
     {#if layer.status === "missing"}
       <span
         class="layer-row-time-chip status-missing"
-        title={currentLocale === "zh" ? "当前预报时效暂无数据" : "No data available for this lead time"}
+        title={currentLocale === "zh" ? "当前时间暂无数据（或超出24小时有效窗口）" : "No data available for this time (or >24h gap)"}
       >
         <span class="chip-status-dot" style="color: var(--text-secondary, #8b949e);">⊘</span>
         <span class="chip-time">{currentLocale === "zh" ? "暂无数据" : "No Data"}</span>
@@ -980,7 +980,7 @@
               {#if layer.status === "missing"}
       <span
         class="layer-row-time-chip status-missing"
-        title={currentLocale === "zh" ? "当前预报时效暂无数据" : "No data available for this lead time"}
+        title={currentLocale === "zh" ? "当前时间暂无数据（或超出24小时有效窗口）" : "No data available for this time (or >24h gap)"}
       >
         <span class="chip-status-dot" style="color: var(--text-secondary, #8b949e);">⊘</span>
         <span class="chip-time">{currentLocale === "zh" ? "暂无数据" : "No Data"}</span>

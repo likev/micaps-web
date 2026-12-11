@@ -1445,9 +1445,11 @@
 
     try {
       const targetLevel = groupCopy.hasLevel === false ? null : (overrideLevel ?? win.level ?? groupCopy.defaultLevel);
+      const isReloadCall = Boolean(loadDataOpts?.isReload || isReloadSameMerged);
       const loadOpts = isOverlayLoad
         ? { overlay: true, overlayLayers: addedOverlayLayers }
         : (preserveStep ? { preserveStep: true } : {});
+      if (!isOverlayLoad && isReloadCall) loadOpts.isReload = true;
       await loadPresetGroup(map, groupCopy, win.period, targetLevel, win, false, loadSeq, loadOpts);
     } catch (err) {
       console.error("[App] Load Data failed:", err);
@@ -1504,9 +1506,10 @@
     // clicking any dataset group in LayersPanel immediately owns its timeline.
     if (Array.isArray(groupCopy.datasetGroups)) {
       const allLiveLayers = getLayersForWindow(win.id) || [];
+      const isReloadRefresh = Boolean(loadDataOpts?.isReload || isReloadSameMerged);
       for (const desc of groupCopy.datasetGroups) {
         if (!desc?.id) continue;
-        if (desc.isObservation && (!desc.obsTimeline || !Array.isArray(desc.obsTimeline.files) || desc.obsTimeline.files.length === 0)) {
+        if (desc.isObservation && (isReloadRefresh || !desc.obsTimeline || !Array.isArray(desc.obsTimeline.files) || desc.obsTimeline.files.length === 0)) {
           const matchedPreset = (groupCopy.layers || []).find(
             (l) => l && (l.groupId === desc.id || l._sourceGroupId === desc.id) && Array.isArray(l.sampleTimes) && l.sampleTimes.length > 0
           );
@@ -1519,7 +1522,7 @@
             const fallbackDescStep = isUpper ? 12 : (isSatelliteGroup(desc) ? 0.25 : (isRadarOrHighCadenceGroup(desc) ? 0.1 : 3));
             const preservedDescStep = (preserveStep && desc.id === focusedAfterLoad?.id && win.stepLength)
               ? parseFloat(win.stepLength)
-              : fallbackDescStep;
+              : (desc.obsTimeline?.stepLength ? parseFloat(desc.obsTimeline.stepLength) : fallbackDescStep);
             desc.obsTimeline = {
               files: [...srcLayer.sampleTimes],
               file: srcLayer.file || srcLayer.sampleTimes[srcLayer.sampleTimes.length - 1] || null,

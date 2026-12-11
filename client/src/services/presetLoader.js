@@ -1,5 +1,5 @@
 // presetLoader.js - Preset group loading, weather layer teardown, and config reload
-import { getLayersForWindow, getLayerById, clearWindowWeatherLayers, syncLayerControlForWindow } from "../ui/layerControl.js";
+import { getLayersForWindow, getLayerById, addOrUpdateLayer, clearWindowWeatherLayers, syncLayerControlForWindow } from "../ui/layerControl.js";
 import { removeAllContourLayers } from "../layers/contourLayer.js";
 import { stopWindAnimation, removeGridWindBarbs } from "../layers/windLayer.js";
 import { removeStationLayer } from "../layers/stationLayer.js";
@@ -29,7 +29,7 @@ import { executePluginPreset } from "../plugins/pluginHost.js";
 import { analyzeAndRenderSoundingElementContour } from "../layers/soundingAnalysis.js";
 import { triggerRasterOverlay } from "../ui/layerActions.js";
 import { updateLegend } from "../ui/legend.js";
-import { filterObsFilesByStep, getObsTreeLimit, estimateCadenceMinutes } from "../ui/timeline/timelineMath.js";
+import { filterObsFilesByStep, getObsTreeLimit, estimateCadenceMinutes, MAX_OVERLAY_HOLD_AGE_MINUTES } from "../ui/timeline/timelineMath.js";
 import { getGlobalLocale, localizeEntityName } from "../lib/stores/i18nCore.js";
 
 export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility = false } = {}) {
@@ -114,7 +114,18 @@ function isLayerLevelCompatible(layer, level, group) {
   return true;
 }
 
-function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = false, isOverlayAdd = false, levelChanged = false, isLevelChange = false } = {}) {
+function isLayerInFocusedGroup(layer, group, win) {
+  const focusedId = group?.focusedGroupId || win?.focusedGroupId || null;
+  if (!focusedId || !group?.isOverlay) return true;
+  const layerGid = layer?.groupId || layer?._sourceGroupId || null;
+  if (!layerGid) return true;
+  return layerGid === focusedId;
+}
+
+function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = false, isOverlayAdd = false, levelChanged = false, isLevelChange = false, isOverlayGroup = false, isFocusedLayer = true } = {}) {
+  if (isOverlayGroup && !isOverlayAdd && !isFocusedLayer) {
+    return false;
+  }
   if (!win?._obsTimeline || freshObsLoad || isLevelChange) return true;
   if (isOverlayAdd) {
     if (win._obsTimelinePath === obsPath) return true;
@@ -122,7 +133,7 @@ function shouldAdoptObsTimeline(win, candidateFiles, obsPath, { freshObsLoad = f
     const incomingCadence = estimateCadenceMinutes(candidateFiles, obsPath);
     return incomingCadence < existingCadence;
   }
-  return Boolean(levelChanged || win._obsTimelinePath === obsPath);
+  return Boolean(levelChanged || isFocusedLayer || win._obsTimelinePath === obsPath);
 }
 
 export async function loadPresetGroup(map, group, period = null, level = null, win = null, isTimeStep = false, expectedSeq = null, options = {}) {
@@ -138,6 +149,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   const isLevelChange = Boolean(options?.isLevelChange);
   const strictPeriod = Boolean(options?.strictPeriod);
   const preserveStep = Boolean(options?.preserveStep);
+  const isReload = Boolean(options?.isReload);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
     try {
@@ -328,8 +340,8 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     (typeof window !== "undefined" && window.__MICAPS_CURSOR__) ||
     getReferenceNowMs();
 
-  const results = await Promise.allSettled(
-    layersToLoad.map(async (layer) => {
+  const processLayer = async (layer) => {
+      const isFocusedLayer = isLayerInFocusedGroup(layer, group, win);
       let targetLevel = null;
       const isTLogPLayer = layer.element === "TLOGP" || (layer.path && layer.path.includes("TLOGP")) || layer.type === "tlogp";
       if (isTLogPLayer) {
@@ -415,7 +427,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             file = `${file}.000`;
             if (win) win.obsTime = file;
           }
-          const adoptUaTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd });
+          const adoptUaTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, isOverlayGroup, isFocusedLayer });
           if (adoptUaTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
             file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
               forceLatest: freshObsLoad,
@@ -525,7 +537,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             file = `${file}.000`;
             if (win) win.obsTime = file;
           }
-          const adoptSfcTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd });
+          const adoptSfcTl = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, isOverlayGroup, isFocusedLayer });
           if (adoptSfcTl && (!file || freshObsLoad || !win?._obsTimeline || isOverlayAdd)) {
             file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
               forceLatest: freshObsLoad,
@@ -630,6 +642,8 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isObservation: isObs,
           isOverlay: isOverlayGroup,
           isOverlayAdd,
+          isFocusedLayer,
+          isReload,
           isLevelChange,
           strictPeriod,
           preserveStep,
@@ -643,7 +657,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           resolved: layerResolved,
         }, win, isTimeStep, expectedSeq);
         const liveFieldLayer = getLayerById(layer.id, win);
-        if (liveFieldLayer?.sampleTimes?.length && (!layer.sampleTimes || layer.sampleTimes.length === 0)) {
+        if (liveFieldLayer?.sampleTimes?.length && (isReload || !layer.sampleTimes || layer.sampleTimes.length === 0)) {
           layer.sampleTimes = liveFieldLayer.sampleTimes;
         }
         if (liveFieldLayer?.file) {
@@ -686,7 +700,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
 
         // 2. Sync observation timeline if this is primary, path changed, or finer-cadence overlay
         const levelChanged = !isTimeStep && !isOverlayAdd && Boolean(group.isObservation) && level !== null && (!win?._obsTimeline || win?._obsTimelinePath !== obsPath);
-        const isPrimaryObs = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, levelChanged, isLevelChange });
+        const isPrimaryObs = shouldAdoptObsTimeline(win, availableFiles, obsPath, { freshObsLoad, isOverlayAdd, levelChanged, isLevelChange, isOverlayGroup, isFocusedLayer });
         let file = win?.obsTime;
         if (typeof file === "string" && file.length === 14 && !file.includes(".")) {
           file = `${file}.000`;
@@ -870,7 +884,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             }
           } catch {}
         }
-        const adoptEventTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        const adoptEventTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd, isOverlayGroup, isFocusedLayer });
         if (adoptEventTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
@@ -919,7 +933,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             }
           } catch {}
         }
-        const adoptProfTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        const adoptProfTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd, isOverlayGroup, isFocusedLayer });
         if (adoptProfTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
@@ -966,7 +980,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             }
           } catch {}
         }
-        const adoptImgTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd });
+        const adoptImgTl = layer.path && shouldAdoptObsTimeline(win, availableFiles, layer.path, { freshObsLoad, isOverlayAdd, isOverlayGroup, isFocusedLayer });
         if (adoptImgTl && (!win?._obsTimeline || freshObsLoad || isOverlayAdd)) {
           const file = await syncObservationTimeline(layer.path, freshObsLoad ? null : (win?.obsTime || layer.file), winTitle, win, {
             forceLatest: freshObsLoad,
@@ -999,6 +1013,34 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
         } else if (win?.obsTime) {
           layer.file = win.obsTime;
         }
+        if (
+          isOverlayGroup &&
+          layer.resolved &&
+          !layer.resolved.isDesync &&
+          layer.resolved.actualTimeMs != null &&
+          Math.abs(layer.resolved.ageMinutes) > MAX_OVERLAY_HOLD_AGE_MINUTES
+        ) {
+          removeImageLayer(map, win);
+          const imgId = layer.id || existingImg?.id || "image-dust";
+          addOrUpdateLayer({
+            ...(existingImg || {}),
+            id: imgId,
+            name: layer.name || existingImg?.name || "Satellite Image",
+            type: "image",
+            model: layer.model || existingImg?.model || "SATELLITE",
+            element: layer.element || existingImg?.element || "DUST",
+            path: layer.path || existingImg?.path,
+            groupId: layer.groupId || layer._sourceGroupId || existingImg?.groupId || null,
+            visible: existingImg ? (existingImg.visible !== false) : (layer.visible !== false),
+            sampleTimes: availableFiles.length > 0 ? availableFiles : existingImg?.sampleTimes,
+            file: null,
+            status: "missing",
+            isSoftStale: false,
+            isHardStale: false,
+            resolved: null,
+          }, win);
+          return;
+        }
         if (isTimeStep && isOverlayGroup && existingImg && existingImg.file === layer.file) {
           existingImg.resolved = layer.resolved;
           return;
@@ -1013,8 +1055,22 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isTimeStep,
         });
       }
-    })
-  );
+  };
+
+  let results = [];
+  if (isOverlayGroup && !isOverlayAdd && !isTimeStep && (group.focusedGroupId || win?.focusedGroupId)) {
+    // On overlay reload, run the focused dataset group's layers FIRST so the focused
+    // group (e.g. Cloud/FY-4B) establishes win._obsTimeline, win.wallClockCursor, and
+    // preserves its stepLength before background overlaid layers (e.g. Surface/Upper-Air)
+    // resolve their held timestamps against that cursor.
+    const focusedBatch = layersToLoad.filter((l) => isLayerInFocusedGroup(l, group, win));
+    const otherBatch = layersToLoad.filter((l) => !isLayerInFocusedGroup(l, group, win));
+    const focusedRes = focusedBatch.length > 0 ? await Promise.allSettled(focusedBatch.map(processLayer)) : [];
+    const otherRes = otherBatch.length > 0 ? await Promise.allSettled(otherBatch.map(processLayer)) : [];
+    results = [...focusedRes, ...otherRes];
+  } else {
+    results = await Promise.allSettled(layersToLoad.map(processLayer));
+  }
   const anySuccess = results.some((r) => r.status === "fulfilled");
   for (const result of results) {
     if (result.status === "rejected") {

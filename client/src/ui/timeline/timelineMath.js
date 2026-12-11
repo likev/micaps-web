@@ -67,6 +67,74 @@ export function getObsTreeLimit(path = "") {
   return 100;
 }
 
+export const MAX_OVERLAY_HOLD_AGE_MINUTES = 24 * 60;
+
+/**
+ * Computes scrubber track positions (0..100%) for observation files.
+ * Uses linear wall-clock spacing for normal continuous histories, and compresses
+ * huge empty archive gaps (>24h & >20% of total span, e.g. stray 2-month-old files)
+ * to ~6% of track width so recent continuous scans keep ~94% of the slider bar.
+ */
+export function computeScrubberTimelineMeta(files = [], parseTsFn = parseTimestamp) {
+  const n = Array.isArray(files) ? files.length : 0;
+  if (n === 0) {
+    return { positions: [], timestamps: [], minTs: 0, maxTs: 0, usesTime: false, gaps: [] };
+  }
+  const timestamps = files.map((f) => parseTsFn(f));
+  const valid = timestamps.filter((ts) => ts !== null && Number.isFinite(ts));
+  const usesTime = valid.length === n && n > 1 && Math.max(...valid) > Math.min(...valid);
+  if (!usesTime) {
+    const positions = files.map((_, i) => (n <= 1 ? 100 : (i / (n - 1)) * 100));
+    return { positions, timestamps, minTs: 0, maxTs: 0, usesTime: false, gaps: [] };
+  }
+
+  const minTs = Math.min(...valid);
+  const maxTs = Math.max(...valid);
+  const totalSpan = Math.max(1, maxTs - minTs);
+
+  const positiveDiffs = [];
+  for (let i = 1; i < n; i++) {
+    const dt = timestamps[i] - timestamps[i - 1];
+    if (dt > 0) positiveDiffs.push(dt);
+  }
+  const sortedDiffs = [...positiveDiffs].sort((a, b) => a - b);
+  const medianDt = sortedDiffs.length > 0 ? sortedDiffs[Math.floor(sortedDiffs.length / 2)] : 0;
+  const gapThreshold = Math.max(24 * 3600 * 1000, medianDt * 24);
+
+  const gapIndices = new Set();
+  let nonGapSpan = 0;
+  for (let i = 1; i < n; i++) {
+    const dt = Math.max(0, timestamps[i] - timestamps[i - 1]);
+    if (dt > gapThreshold && dt > totalSpan * 0.2) {
+      gapIndices.add(i);
+    } else {
+      nonGapSpan += dt;
+    }
+  }
+
+  if (gapIndices.size === 0) {
+    const positions = timestamps.map((ts) => ((ts - minTs) / totalSpan) * 100);
+    return { positions, timestamps, minTs, maxTs, usesTime: true, gaps: [] };
+  }
+
+  const compressedGapWeight = Math.max(medianDt * 2, nonGapSpan * 0.06, 1);
+  const cum = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const dt = Math.max(0, timestamps[i] - timestamps[i - 1]);
+    cum[i] = cum[i - 1] + (gapIndices.has(i) ? compressedGapWeight : dt);
+  }
+  const totalVisual = Math.max(1, cum[n - 1]);
+  const positions = cum.map((v) => (v / totalVisual) * 100);
+  const gaps = Array.from(gapIndices).map((i) => ({
+    index: i,
+    startPct: positions[i - 1],
+    endPct: positions[i],
+    hours: Math.round((timestamps[i] - timestamps[i - 1]) / 3600000),
+  }));
+
+  return { positions, timestamps, minTs, maxTs, usesTime: true, gaps };
+}
+
 /** Step options (hours) offered by the step-length select; sub-hourly for satellite/radar/high-cadence. */
 export const OBS_RANGE_WINDOW_OPTIONS = [3, 6, 24, 0];
 

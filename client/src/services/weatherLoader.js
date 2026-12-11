@@ -8,7 +8,7 @@ import { flushContourSource } from "../layers/contour/contourMapSync.js";
 import { renderBinaryRaster, renderGridRaster, removeRasterLayer } from "../layers/rasterLayer.js";
 import { renderWindStreamlines, stopWindAnimation, renderGridWindBarbs, removeGridWindBarbs } from "../layers/windLayer.js";
 import { fetchGridData, fetchGridBinaryStream, fetchTree } from "../api/catalogApi.js";
-import { getObsTreeLimit, estimateCadenceMinutes } from "../ui/timeline/timelineMath.js";
+import { getObsTreeLimit, estimateCadenceMinutes, MAX_OVERLAY_HOLD_AGE_MINUTES } from "../ui/timeline/timelineMath.js";
 import { updateLegend, removeLegend } from "../ui/legend.js";
 import { appState } from "../store/appState.js";
 import { resolveLatestForecastCycle, syncObservationTimeline } from "../utils/timelineSync.js";
@@ -111,6 +111,7 @@ function clearMissingFieldVisuals(map, win, existingLayer, meta) {
         period: effectivePeriod,
         stepLead: effectivePeriod,
         forecastCycle: cycle || existingLayer.forecastCycle,
+        sampleTimes: (Array.isArray(sampleTimes) && sampleTimes.length > 0) ? sampleTimes : existingLayer.sampleTimes,
         status: "missing",
         isSoftStale: false,
         isHardStale: false,
@@ -239,7 +240,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
   // Retrieve available real files for dataPath from catalog or customOptions
   let availableFiles = [];
   if (isVisible) {
-    if (Array.isArray(customOptions?.sampleTimes) && customOptions.sampleTimes.length > 0) {
+    if (!customOptions?.isReload && Array.isArray(customOptions?.sampleTimes) && customOptions.sampleTimes.length > 0) {
       availableFiles = customOptions.sampleTimes;
     } else {
       try {
@@ -286,7 +287,11 @@ export async function loadWeatherField(map, model, element, level, period, custo
   let shouldSyncObsTimeline = false;
   let overlayAdoptedFinerTimeline = false;
   if (isObservationProduct && dataPath) {
-    if (!win?._obsTimeline || isLevelChange) {
+    const isFocusedOverlayLayer = !isOverlayGroup || customOptions?.isFocusedLayer !== false;
+    if (isOverlayGroup && !isOverlayAdd && !isFocusedOverlayLayer) {
+      // Non-focused overlaid layers must never steal win._obsTimeline or overwrite stepLength
+      shouldSyncObsTimeline = false;
+    } else if (!win?._obsTimeline || isLevelChange) {
       shouldSyncObsTimeline = true;
     } else if (isOverlayAdd) {
       if (win._obsTimelinePath === dataPath) {
@@ -298,19 +303,19 @@ export async function loadWeatherField(map, model, element, level, period, custo
         overlayAdoptedFinerTimeline = shouldSyncObsTimeline;
       }
     } else if (!isTimeStep) {
-      shouldSyncObsTimeline = !isOverlayGroup || win._obsTimelinePath === dataPath;
+      shouldSyncObsTimeline = !isOverlayGroup || isFocusedOverlayLayer || win._obsTimelinePath === dataPath;
     }
   }
 
   if (shouldSyncObsTimeline) {
     try {
-      // Only a FRESH observation load (no timeline / file yet) jumps to the latest
-      // file and resets the step length to its default. A vertical level/channel
-      // step (Up/Down) or overlay add arrives here with isTimeStep=false too, but
-      // must keep the user's step length and time position — EXCEPT when an overlay
-      // adopts a finer-cadence timeline (e.g. Cloud over Upper-Air), which resets
-      // the step length to the newly focused cadence's default.
-      const freshObsLoad = !isTimeStep && !isOverlayAdd && !isLevelChange && !win?._obsTimeline && !win?.obsTime;
+      // Only a FRESH observation load (no timeline / file yet) or explicit reload jumps
+      // to the latest file; preserveStep keeps the user's selected step length on reload.
+      // A vertical level/channel step (Up/Down) or overlay add arrives here with
+      // isTimeStep=false too, keeping the user's step length and time position — EXCEPT
+      // when an overlay adopts a finer-cadence timeline (e.g. Cloud over Upper-Air),
+      // which resets the step length to the newly focused cadence's default.
+      const freshObsLoad = !isTimeStep && !isOverlayAdd && !isLevelChange && (Boolean(customOptions?.isReload) || !win?._obsTimeline || !win?.obsTime);
       const syncTitle = isOverlayAdd ? (name || dataPath) : (win?.title || name);
       const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, syncTitle, win, {
         forceLatest: freshObsLoad,
@@ -547,6 +552,39 @@ export async function loadWeatherField(map, model, element, level, period, custo
       sampleTimes: effectiveSampleTimes.length > 0 ? effectiveSampleTimes : undefined,
     };
     resolved = resolveLayerTime(layerMetaDummy, cursorTime, { forceLatestAt: isLive });
+  }
+
+  // In overlay mode, never hold an ancient observation across a >24h data gap
+  // (e.g. holding a 52-day-old October FY-4B scan with -1265h stale age). Clear
+  // visuals cleanly and mark "missing" (No Data); scrubbing back into valid data
+  // automatically restores the layer because sampleTimes and visibility are kept.
+  if (
+    isOverlayGroup &&
+    isObservationProduct &&
+    resolved &&
+    !resolved.isDesync &&
+    resolved.actualTimeMs != null &&
+    Math.abs(resolved.ageMinutes) > MAX_OVERLAY_HOLD_AGE_MINUTES
+  ) {
+    if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
+      return;
+    }
+    clearMissingFieldVisuals(map, win, existingLayer, {
+      layerId,
+      name,
+      model,
+      element,
+      level: targetLevel,
+      path: dataPath,
+      isWind,
+      isVisible,
+      cycle,
+      effectivePeriod: null,
+      groupId: customOptions?.groupId || customOptions?._sourceGroupId || existingLayer?.groupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
+      sampleTimes: effectiveSampleTimes.length > 0 ? effectiveSampleTimes : (existingLayer?.sampleTimes || customOptions?.sampleTimes),
+      customOptions,
+    });
+    return;
   }
 
   const exCfg = existingLayer?.config || snap?.config || {};

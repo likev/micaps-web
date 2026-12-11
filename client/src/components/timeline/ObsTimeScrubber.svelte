@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import { formatObsChipLabel, formatObsTimestamp } from "../../utils/formatters.js";
   import { parseTimestamp } from "../../utils/timeResolver.js";
-  import { OBS_RANGE_WINDOW_OPTIONS } from "../../lib/stores/timelineMath.js";
+  import { OBS_RANGE_WINDOW_OPTIONS, computeScrubberTimelineMeta } from "../../lib/stores/timelineMath.js";
   import { t } from "../../lib/stores/i18n.svelte.js";
 
   let {
@@ -31,24 +31,7 @@
 
   let activeFile = $derived(files[currentIndex] || "");
 
-  let timelineMeta = $derived.by(() => {
-    const n = files.length;
-    if (n === 0) {
-      return { positions: [], timestamps: [], minTs: 0, maxTs: 0, usesTime: false };
-    }
-    const timestamps = files.map((f) => parseTimestamp(f));
-    const valid = timestamps.filter((ts) => ts !== null && Number.isFinite(ts));
-    const usesTime = valid.length === n && n > 1 && Math.max(...valid) > Math.min(...valid);
-    if (usesTime) {
-      const minTs = Math.min(...valid);
-      const maxTs = Math.max(...valid);
-      const span = Math.max(1, maxTs - minTs);
-      const positions = timestamps.map((ts) => ((ts - minTs) / span) * 100);
-      return { positions, timestamps, minTs, maxTs, usesTime: true };
-    }
-    const positions = files.map((_, i) => (n <= 1 ? 100 : (i / (n - 1)) * 100));
-    return { positions, timestamps, minTs: 0, maxTs: 0, usesTime: false };
-  });
+  let timelineMeta = $derived.by(() => computeScrubberTimelineMeta(files, parseTimestamp));
 
   let activePct = $derived.by(() => {
     if (files.length === 0) return 0;
@@ -64,24 +47,30 @@
     }
     const maxLabels = 7;
     const step = Math.max(1, Math.ceil((n - 1) / (maxLabels - 1)));
-    const indices = [];
+    const candidateIndices = [];
     for (let i = 0; i < n; i += step) {
-      indices.push(i);
+      candidateIndices.push(i);
     }
-    if (indices[indices.length - 1] !== n - 1) {
-      const lastPos = timelineMeta.positions[indices[indices.length - 1]] ?? 0;
-      const endPos = timelineMeta.positions[n - 1] ?? 100;
-      if (endPos - lastPos < 9 && indices.length > 1) {
-        indices[indices.length - 1] = n - 1;
-      } else {
-        indices.push(n - 1);
+    if (candidateIndices[candidateIndices.length - 1] !== n - 1) {
+      candidateIndices.push(n - 1);
+    }
+    const kept = [];
+    const endPos = timelineMeta.positions[n - 1] ?? 100;
+    for (let k = 0; k < candidateIndices.length; k++) {
+      const idx = candidateIndices[k];
+      const pct = timelineMeta.positions[idx] ?? 0;
+      const isFirst = k === 0;
+      const isLast = k === candidateIndices.length - 1;
+      if (isFirst || isLast) {
+        kept.push({ idx, pct, text: formatObsChipLabel(files[idx], files) });
+        continue;
+      }
+      const prevPct = kept[kept.length - 1]?.pct ?? -100;
+      if (pct - prevPct >= 11 && endPos - pct >= 11) {
+        kept.push({ idx, pct, text: formatObsChipLabel(files[idx], files) });
       }
     }
-    return indices.map((idx) => ({
-      idx,
-      pct: timelineMeta.positions[idx] ?? 0,
-      text: formatObsChipLabel(files[idx], files),
-    }));
+    return kept;
   });
 
   let loopBoundsPct = $derived.by(() => {
@@ -355,6 +344,16 @@
     <div class="obs-track-rail">
       <div class="obs-track-fill" style={`width: ${activePct}%`}></div>
 
+      {#if timelineMeta.gaps && timelineMeta.gaps.length > 0}
+        {#each timelineMeta.gaps as gap (gap.index)}
+          <div
+            class="obs-gap-break"
+            style={`left: ${gap.startPct}%; width: ${Math.max(1.2, gap.endPct - gap.startPct)}%`}
+            title={`Compressed data gap: ${gap.hours}h (no data)`}
+          ></div>
+        {/each}
+      {/if}
+
       {#if loopBoundsPct}
         <div
           class="obs-loop-band"
@@ -435,6 +434,7 @@
   .obs-hover-tooltip { position: absolute; top: -14px; transform: translateX(-50%); background: rgba(15, 23, 42, 0.94); color: #f8fafc; border: 1px solid rgba(56, 189, 248, 0.55); border-radius: 4px; padding: 1px 6px; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; z-index: 10; }
   .obs-track-rail { position: relative; height: 6px; background: rgba(148, 163, 184, 0.24); border-radius: 999px; }
   .obs-track-fill { position: absolute; top: 0; left: 0; height: 100%; background: linear-gradient(90deg, rgba(56, 189, 248, 0.45), rgba(56, 189, 248, 0.9)); border-radius: 999px; pointer-events: none; }
+  .obs-gap-break { position: absolute; top: -1px; bottom: -1px; background: repeating-linear-gradient(90deg, rgba(210, 153, 34, 0.65) 0 3px, rgba(15, 23, 42, 0.92) 3px 6px); border-radius: 2px; pointer-events: none; z-index: 2; }
   .obs-loop-band { position: absolute; top: -1px; height: 8px; background: rgba(250, 204, 21, 0.25); border-top: 1px solid rgba(250, 204, 21, 0.7); border-bottom: 1px solid rgba(250, 204, 21, 0.7); pointer-events: none; }
   .obs-scan-tick { position: absolute; top: 50%; width: 2px; height: 8px; transform: translate(-50%, -50%); background: rgba(226, 232, 240, 0.48); border-radius: 1px; pointer-events: none; }
   .obs-scan-tick.hovered { height: 11px; background: #ffffff; }
