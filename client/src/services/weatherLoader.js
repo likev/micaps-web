@@ -60,7 +60,23 @@ function getTabAutoAllocationForWindow(win) {
   return null;
 }
 
-function clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod) {
+function clearMissingFieldVisuals(map, win, existingLayer, meta) {
+  const {
+    layerId,
+    name,
+    model,
+    element,
+    level,
+    path: dataPath,
+    isWind,
+    isVisible,
+    cycle,
+    effectivePeriod,
+    groupId,
+    sampleTimes,
+    customOptions,
+  } = meta;
+
   if (map) {
     try {
       flushContourSource(map, layerId);
@@ -81,12 +97,60 @@ function clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLa
   if (isWind && win) {
     win.windGridData = null;
   }
-  if (existingLayer) {
-    existingLayer.gridData = null;
-    existingLayer.file = null;
-    existingLayer.period = effectivePeriod;
-    existingLayer.status = "missing";
-  }
+
+  const missingPayload = existingLayer
+    ? {
+        ...existingLayer,
+        id: layerId,
+        model: existingLayer.model || model,
+        element: existingLayer.element || element,
+        level: existingLayer.level ?? level,
+        path: existingLayer.path || dataPath,
+        gridData: null,
+        file: null,
+        period: effectivePeriod,
+        stepLead: effectivePeriod,
+        forecastCycle: cycle || existingLayer.forecastCycle,
+        status: "missing",
+        isSoftStale: false,
+        isHardStale: false,
+        resolved: null,
+      }
+    : {
+        id: layerId,
+        name,
+        type: isWind ? "wind" : "contour",
+        element,
+        level,
+        model,
+        path: dataPath,
+        file: null,
+        period: effectivePeriod,
+        stepLead: effectivePeriod,
+        forecastCycle: cycle,
+        gridData: null,
+        visible: isVisible,
+        groupId: groupId || null,
+        sampleTimes: Array.isArray(sampleTimes) && sampleTimes.length > 0 ? sampleTimes : undefined,
+        status: "missing",
+        isSoftStale: false,
+        isHardStale: false,
+        resolved: null,
+        config: isWind
+          ? {
+              showWind: customOptions?.showWind ?? true,
+              showBarbs: customOptions?.showBarbs ?? false,
+              showRaster: customOptions?.showRaster ?? false,
+            }
+          : {
+              showFill: customOptions?.showFill ?? true,
+              showLine: customOptions?.showLine ?? true,
+              showLabels: customOptions?.showLabels ?? true,
+              showRaster: customOptions?.showRaster ?? false,
+            },
+      };
+
+  addOrUpdateLayer(missingPayload, win);
   if (win && getActiveWindow() === win) {
     syncLayerControlForWindow(win);
   }
@@ -409,7 +473,21 @@ export async function loadWeatherField(map, model, element, level, period, custo
         if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
           return;
         }
-        clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod);
+        clearMissingFieldVisuals(map, win, existingLayer, {
+          layerId,
+          name,
+          model,
+          element,
+          level: targetLevel,
+          path: dataPath,
+          isWind,
+          isVisible,
+          cycle,
+          effectivePeriod,
+          groupId: customOptions?.groupId || customOptions?._sourceGroupId || existingLayer?.groupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
+          sampleTimes: effectiveSampleTimes.length > 0 ? effectiveSampleTimes : customOptions?.sampleTimes,
+          customOptions,
+        });
         return;
       }
     } else if (candidateFiles.length > 0 && !candidateFiles.includes(file)) {
@@ -903,7 +981,21 @@ export async function loadWeatherField(map, model, element, level, period, custo
     }
     if (isStrictSplitPeriod) {
       console.info(`[weatherLoader] No data for ${model} ${element} at +${effectivePeriod}h (${path}/${file}); clearing stale visuals.`);
-      clearMissingFieldVisuals(map, layerId, element, isWind, win, existingLayer, effectivePeriod);
+      clearMissingFieldVisuals(map, win, existingLayer, {
+        layerId,
+        name,
+        model,
+        element,
+        level: targetLevel,
+        path: dataPath,
+        isWind,
+        isVisible,
+        cycle,
+        effectivePeriod,
+        groupId: customOptions?.groupId || customOptions?._sourceGroupId || existingLayer?.groupId || win?.activeGroup?.focusedGroupId || win?.activeGroup?.id || null,
+        sampleTimes: effectiveSampleTimes.length > 0 ? effectiveSampleTimes : customOptions?.sampleTimes,
+        customOptions,
+      });
       return;
     }
     if (isOverlayGroup && isTimeStep && existingLayer?.gridData) {

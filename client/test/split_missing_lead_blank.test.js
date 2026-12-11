@@ -464,6 +464,12 @@ describe("Split-model / Split-step missing lead time blanks cleanly", () => {
     expect(mapAnchor.getSource(isobandSrcId)._data.features.length).toBeGreaterThan(0);
     expect(mapChild.getSource(isobandSrcId)).toBeNull();
     expect(buildLegendItems(childWin).length).toBe(0);
+    // Fresh child window with missing 84h still records status="missing" so WindowPanel shows the "No Data" indicator
+    const childMissing = getLayerById(layerId, childWin);
+    expect(childMissing).toBeTruthy();
+    expect(childMissing.status).toBe("missing");
+    expect(childMissing.gridData).toBeNull();
+    expect(childMissing.period).toBe(84);
 
     // Now anchor steps from 72h to 84h (even with policy: "nearest" and without explicit strictPeriod) -> must blank!
     anchorWin.period = 84;
@@ -564,13 +570,109 @@ describe("Split-model / Split-step missing lead time blanks cleanly", () => {
     expect(getLayerById(layerId, win)?.file).toBe("2026121108.072");
   });
 
-  it("App.svelte and presetLoader.js wire strictPeriod for split-model and split-step", () => {
+  it("distinguishes 0mm Rain12 data (valid, legend visible, not missing) from missing +84h data (status='missing', no legend)", async () => {
+    const mapDry = createMockMap();
+    const mapMissing = createMockMap();
+    const dryWin = {
+      id: "win-rain12-zero",
+      model: "ECMWF_HR",
+      level: null,
+      period: 84,
+      forecastCycle: "2026121108",
+      allocMode: "model",
+      loadSeq: 1,
+      layers: [],
+    };
+    const missingWin = {
+      id: "win-rain12-missing",
+      model: "BEIJING_MR",
+      level: null,
+      period: 84,
+      forecastCycle: "2026121108",
+      allocMode: "model",
+      loadSeq: 1,
+      layers: [],
+    };
+    createdWins.push(dryWin, missingWin);
+
+    const zeroRainGrid = {
+      type: "grid",
+      header: {
+        start_lon: 100,
+        end_lon: 127,
+        start_lat: 20,
+        end_lat: 47,
+        dx: 3,
+        dy: 3,
+        n_lon: 10,
+        n_lat: 10,
+      },
+      values: Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => 0)),
+      stats: { min: 0, max: 0 },
+    };
+
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/api/catalog/tree")) {
+        if (u.includes("ECMWF_HR")) {
+          return makeResponse([
+            { name: "2026121108.072", size: 100 },
+            { name: "2026121108.084", size: 100 },
+          ]);
+        }
+        return makeResponse([
+          { name: "2026121108.072", size: 100 },
+        ]);
+      }
+      if (u.includes("/api/data") && u.includes("ECMWF_HR") && u.includes(".084")) {
+        return makeResponse(zeroRainGrid);
+      }
+      return makeResponse({ error: "not found" }, 404);
+    };
+
+    await loadWeatherField(mapDry, "ECMWF_HR", "RAIN12", null, 84, {
+      id: "contour-ecmwf_hr-rain12",
+      name: "ECMWF_HR Rain12",
+      showFill: true,
+      showLine: false,
+      strictPeriod: true,
+    }, dryWin, false, 1);
+
+    await loadWeatherField(mapMissing, "BEIJING_MR", "RAIN12", null, 84, {
+      id: "contour-beijing_mr-rain12",
+      name: "BEIJING_MR Rain12",
+      showFill: true,
+      showLine: false,
+      strictPeriod: true,
+    }, missingWin, false, 1);
+
+    const dryLayer = getLayerById("contour-ecmwf_hr-rain12", dryWin);
+    expect(dryLayer).toBeTruthy();
+    expect(dryLayer.status).not.toBe("missing");
+    expect(dryLayer.gridData).toBeTruthy();
+    expect(buildLegendItems(dryWin).length).toBe(1);
+
+    const missingLayer = getLayerById("contour-beijing_mr-rain12", missingWin);
+    expect(missingLayer).toBeTruthy();
+    expect(missingLayer.status).toBe("missing");
+    expect(missingLayer.gridData).toBeNull();
+    expect(buildLegendItems(missingWin).length).toBe(0);
+  });
+
+  it("App.svelte, presetLoader.js, WindowPanel.svelte, and LayerRow.svelte wire strictPeriod and No Data indicator", () => {
     const appSrc = fs.readFileSync(path.resolve(import.meta.dir, "../src/App.svelte"), "utf8");
     const presetSrc = fs.readFileSync(path.resolve(import.meta.dir, "../src/services/presetLoader.js"), "utf8");
+    const windowPanelSrc = fs.readFileSync(path.resolve(import.meta.dir, "../src/components/WindowPanel.svelte"), "utf8");
+    const layerRowSrc = fs.readFileSync(path.resolve(import.meta.dir, "../src/components/LayerRow.svelte"), "utf8");
 
     expect(appSrc).toContain("{ strictPeriod: true }");
     expect(appSrc).toContain('activeTab?.autoAllocation === "model" || activeTab?.autoAllocation === "step"');
     expect(presetSrc).toContain("const strictPeriod = Boolean(options?.strictPeriod);");
     expect(presetSrc).toContain("strictPeriod,");
+    expect(windowPanelSrc).toContain('from "../lib/stores/layers.svelte.js"');
+    expect(windowPanelSrc).toContain("no-data-overlay");
+    expect(windowPanelSrc).toContain('l.status === "missing"');
+    expect(layerRowSrc).toContain('layer.status === "missing"');
+    expect(layerRowSrc).toContain("status-missing");
   });
 });

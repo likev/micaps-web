@@ -254,7 +254,15 @@
 
     <span class="layer-name" title={localizeEntityName(layer, currentLocale)}>{localizeEntityName(layer, currentLocale)}</span>
 
-    {#if resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
+    {#if layer.status === "missing"}
+      <span
+        class="layer-row-time-chip status-missing"
+        title={currentLocale === "zh" ? "当前预报时效暂无数据" : "No data available for this lead time"}
+      >
+        <span class="chip-status-dot" style="color: var(--text-secondary, #8b949e);">⊘</span>
+        <span class="chip-time">{currentLocale === "zh" ? "暂无数据" : "No Data"}</span>
+      </span>
+    {:else if resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
       <span
         class="layer-row-time-chip"
         class:status-desync={resolvedStatus.isDesync}
@@ -947,7 +955,15 @@
           <div class="config-time-section">
             <div class="time-section-header">
               <span class="section-title">{t("layers.obsTimeMatching")}</span>
-              {#if resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
+              {#if layer.status === "missing"}
+      <span
+        class="layer-row-time-chip status-missing"
+        title={currentLocale === "zh" ? "当前预报时效暂无数据" : "No data available for this lead time"}
+      >
+        <span class="chip-status-dot" style="color: var(--text-secondary, #8b949e);">⊘</span>
+        <span class="chip-time">{currentLocale === "zh" ? "暂无数据" : "No Data"}</span>
+      </span>
+    {:else if resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
                 <span
                   class="resolved-pill"
                   class:pill-desync={resolvedStatus.isDesync}
@@ -1529,6 +1545,12 @@
     background: rgba(248, 81, 73, 0.18);
     border-color: rgba(248, 81, 73, 0.45);
     color: #ff7b72;
+  }
+
+  .layer-row-time-chip.status-missing {
+    background: rgba(139, 148, 158, 0.14);
+    border-color: rgba(139, 148, 158, 0.38);
+    color: var(--text-secondary, #8b949e);
   }
 
   .chip-status-dot {

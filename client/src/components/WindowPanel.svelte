@@ -1,7 +1,7 @@
 <script>
   import MapViewport from "../map/MapViewport.svelte";
   import Legend from "./Legend.svelte";
-  import { getLayersForWindow } from "../lib/stores/layersCore.js";
+  import { getLayersForWindow } from "../lib/stores/layers.svelte.js";
   import { resolveAllLayersForStatus, parseTimestamp, getReferenceNowMs } from "../utils/timeResolver.js";
   import { getGlobalLocale, localizeEntityName, splitBilingualString } from "../lib/stores/i18nCore.js";
   import { t } from "../lib/stores/i18n.svelte.js";
@@ -47,8 +47,28 @@
   });
 
   let layers = $derived(getLayersForWindow(win?.id) || []);
+  let weatherLayers = $derived(
+    layers.filter((l) => l && l.type !== "pmtiles" && l.visible !== false)
+  );
+  let missingLayers = $derived(
+    weatherLayers.filter((l) => l.status === "missing")
+  );
+  let allWeatherMissing = $derived(
+    weatherLayers.length > 0 && missingLayers.length === weatherLayers.length
+  );
+  let partialMissingLayers = $derived(
+    !allWeatherMissing && missingLayers.length > 0 ? missingLayers : []
+  );
+  let missingPeriodLabel = $derived.by(() => {
+    const p = missingLayers[0]?.period ?? win?.period;
+    if (p === null || p === undefined || isNaN(Number(p))) return "";
+    return `+${String(Math.round(Number(p))).padStart(3, "0")}h`;
+  });
+  let missingModelLabel = $derived(missingLayers[0]?.model || win?.model || "");
   let resolvedLayers = $derived(resolveAllLayersForStatus(layers, effectiveCursor));
-  let hardStaleLayers = $derived(resolvedLayers.filter((r) => r.isHardStale && r.layer?.visible !== false));
+  let hardStaleLayers = $derived(
+    resolvedLayers.filter((r) => r.isHardStale && r.layer?.visible !== false && r.layer?.status !== "missing")
+  );
 
   let winTitle = $derived.by(() => {
     if (!win) return "";
@@ -172,6 +192,29 @@
 
     {#if perWindowLegend}
       <Legend winId={win.id} perWindow={true} />
+    {/if}
+
+    {#if allWeatherMissing}
+      <div class="no-data-overlay" role="status" aria-live="polite" data-missing-lead={missingPeriodLabel}>
+        <div class="no-data-pill">
+          <span class="no-data-icon" aria-hidden="true">⊘</span>
+          <span class="no-data-title">{getGlobalLocale() === "zh" ? "暂无数据" : "No Data"}</span>
+          {#if missingModelLabel || missingPeriodLabel}
+            <span class="no-data-detail">{[missingModelLabel, missingPeriodLabel].filter(Boolean).join(" · ")}</span>
+          {/if}
+        </div>
+      </div>
+    {:else if partialMissingLayers.length > 0}
+      <div class="missing-corner-badges" role="status" aria-label="Missing Layer Data">
+        {#each partialMissingLayers as ml (ml.id)}
+          <div class="missing-badge" title={`${ml.name || ml.element}: No data`}>
+            <span class="no-data-icon" aria-hidden="true">⊘</span>
+            <span class="missing-badge-text">
+              {getGlobalLocale() === "zh" ? "暂无数据" : "No Data"}: {localizeEntityName(ml, getGlobalLocale())}{missingPeriodLabel ? ` (${missingPeriodLabel})` : ""}
+            </span>
+          </div>
+        {/each}
+      </div>
     {/if}
 
     {#if hardStaleLayers.length > 0}
@@ -393,6 +436,86 @@
   }
 
   .stale-badge-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .no-data-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 410;
+  }
+
+  .no-data-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--bg-panel, rgba(18, 24, 36, 0.88));
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.18));
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--text-primary, #e6edf3);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+  }
+
+  .no-data-icon {
+    font-size: 14px;
+    color: var(--text-secondary, #8b949e);
+    line-height: 1;
+  }
+
+  .no-data-title {
+    white-space: nowrap;
+  }
+
+  .no-data-detail {
+    font-size: 12px;
+    font-weight: 500;
+    font-family: var(--font-mono, monospace);
+    color: var(--text-secondary, #9ba4b0);
+    padding-left: 8px;
+    border-left: 1px solid var(--border-color, rgba(255, 255, 255, 0.16));
+    white-space: nowrap;
+  }
+
+  .missing-corner-badges {
+    position: absolute;
+    top: 50px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 410;
+    pointer-events: none;
+    max-width: 280px;
+  }
+
+  .missing-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--bg-panel, rgba(18, 24, 36, 0.88));
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.18));
+    backdrop-filter: blur(8px);
+    color: var(--text-primary, #e6edf3);
+    font-size: 11px;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+
+  .missing-badge-text {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
