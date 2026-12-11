@@ -282,15 +282,33 @@ export function matchCurrentObsFile(currentFile, files, allowTimestampMatch = fa
 
 export async function syncObservationTimeline(path, currentFile = null, winTitle = "", win = null, options = {}) {
   const forceLatest = options === true || Boolean(options?.forceLatest);
-  const isUpper = path.includes("UPPER_AIR") || path.includes("TLOGP") || winTitle.toLowerCase().includes("upper") || winTitle.toLowerCase().includes("sounding") || winTitle.toLowerCase().includes("tlogp");
+  const resetStep = forceLatest || Boolean(options?.resetStep);
+  const upperPath = String(path || "").toUpperCase();
+  const isExplicitNonUpperPath =
+    upperPath.includes("SATELLITE") ||
+    upperPath.includes("FY4") ||
+    upperPath.includes("FY2") ||
+    upperPath.includes("SURFACE") ||
+    upperPath.includes("SWAN") ||
+    upperPath.includes("RADAR") ||
+    upperPath.includes("CLDAS");
+  const isUpper = !isExplicitNonUpperPath && (
+    upperPath.includes("UPPER_AIR") ||
+    upperPath.includes("TLOGP") ||
+    winTitle.toLowerCase().includes("upper") ||
+    winTitle.toLowerCase().includes("sounding") ||
+    winTitle.toLowerCase().includes("tlogp")
+  );
   const defaultStep = isUpper ? 12 : 3;
   // Same option list the step-length select offers (satellite adds 15 min = 0.25 h);
   // a hand-rolled list here silently reset a valid 15 min step to the default.
   const isSatellite = !isUpper && isSatelliteGroup(path);
   const isHighCadence = !isUpper && isRadarOrHighCadenceGroup(path);
   const validSteps = getObsStepOptions({ isUpper, isSatellite, isHighCadence, path });
-  let stepLength = (win && win.stepLength && validSteps.includes(parseFloat(win.stepLength))) ? parseFloat(win.stepLength) : defaultStep;
-  if (forceLatest) {
+  let stepLength = (!resetStep && win && win.stepLength && validSteps.includes(parseFloat(win.stepLength)))
+    ? parseFloat(win.stepLength)
+    : defaultStep;
+  if (resetStep) {
     stepLength = defaultStep;
     if (win) win.stepLength = defaultStep;
   }

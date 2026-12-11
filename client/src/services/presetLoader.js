@@ -677,8 +677,11 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           if (win) win.obsTime = file;
         }
         if (isPrimaryObs && (!file || freshObsLoad || !win?._obsTimeline || levelChanged || isOverlayAdd || isLevelChange)) {
-          file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), winTitle, win, {
+          const overlayAdoptedFiner = Boolean(isOverlayAdd && win?._obsTimelinePath && win._obsTimelinePath !== obsPath);
+          const syncTitle = isOverlayAdd ? (layer.name || obsPath) : winTitle;
+          file = await syncObservationTimeline(obsPath, freshObsLoad ? null : (win?.obsTime || file), syncTitle, win, {
             forceLatest: freshObsLoad,
+            resetStep: overlayAdoptedFiner,
             matchByTimestamp: isOverlayAdd || isLevelChange,
           });
           if (win) {

@@ -71,7 +71,7 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
           (typeof window !== "undefined" && window.__MICAPS_CURSOR__) ||
           getReferenceNowMs();
         const stationLayer = getLayerById(stationLayerId, win);
-        const rawSamples = cLayer.sampleTimes || stationLayer?.sampleTimes || win?._obsTimeline?.files;
+        const rawSamples = stationLayer?.sampleTimes || cLayer.sampleTimes || (!activeGroup?.isOverlay ? win?._obsTimeline?.files : undefined);
         const sampleTimes = Array.isArray(rawSamples) ? [...rawSamples].sort((a, b) => a.localeCompare(b)) : rawSamples;
         const cResolved = resolveLayerTime({
           ...cLayer,
@@ -177,8 +177,8 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
           cfg.policy = cLayer.policy;
           cfg.tolerance = cLayer.tolerance;
           cfg.offset = cLayer.offset;
-          cfg.sampleTimes = cLayer.sampleTimes;
           const stnLayerForFallback = getLayerById(stationLayerId, win);
+          cfg.sampleTimes = stnLayerForFallback?.sampleTimes || cLayer.sampleTimes;
           cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
           cfg.file = stnLayerForFallback?.file || win?.obsTime;
           cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stnLayerForFallback?.groupId || activeGroup?.focusedGroupId || activeGroup?.id;
@@ -243,7 +243,13 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
     } else {
       const stationLayer = getLayerById(stationLayerId, win);
       const stnGroupId = stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
-      analyzeAndRenderSoundingContours(map, stations, curLevel, { groupId: stnGroupId, derivedFrom: stationLayerId }, win);
+      analyzeAndRenderSoundingContours(map, stations, curLevel, {
+        groupId: stnGroupId,
+        derivedFrom: stationLayerId,
+        sampleTimes: stationLayer?.sampleTimes,
+        file: stationLayer?.file || win?.obsTime,
+        obsTime: stationLayer?.obsTime || stationLayer?.file || win?.obsTime,
+      }, win);
     }
   }
   if (win?.derivedContourSnapshots) win.derivedContourSnapshots = null;
@@ -295,7 +301,7 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
           (typeof window !== "undefined" && window.__MICAPS_CURSOR__) ||
           getReferenceNowMs();
         const stationLayer = getLayerById(stationLayerId, win);
-        const rawSamples = cLayer.sampleTimes || stationLayer?.sampleTimes || win?._obsTimeline?.files;
+        const rawSamples = stationLayer?.sampleTimes || cLayer.sampleTimes || (!activeGroup?.isOverlay ? win?._obsTimeline?.files : undefined);
         const sampleTimes = Array.isArray(rawSamples) ? [...rawSamples].sort((a, b) => a.localeCompare(b)) : rawSamples;
         const cResolved = resolveLayerTime({
           ...cLayer,
@@ -405,6 +411,7 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
           cfg.layerId = targetId;
           cfg.visible = isVisible;
           const stnLayerForFallback = getLayerById(stationLayerId, win);
+          cfg.sampleTimes = stnLayerForFallback?.sampleTimes || cLayer.sampleTimes;
           cfg.obsTime = stnLayerForFallback?.file || win?.obsTime;
           cfg.file = stnLayerForFallback?.file || win?.obsTime;
           cfg.groupId = cLayer.groupId || cLayer._sourceGroupId || stnLayerForFallback?.groupId || activeGroup?.focusedGroupId || activeGroup?.id;
@@ -469,7 +476,13 @@ export async function renderSurfaceDerivedContoursForStation(map, stations, acti
       const stationLayer = getLayerById(stationLayerId, win);
       if (shouldAutoDeriveDefaultSLP(stationLayer)) {
         const stnGroupId = stationLayer?.groupId || stationLayer?._sourceGroupId || activeGroup?.focusedGroupId || activeGroup?.id;
-        analyzeAndRenderSurfaceContours(map, stations, "SLP", { groupId: stnGroupId, derivedFrom: stationLayerId }, win);
+        analyzeAndRenderSurfaceContours(map, stations, "SLP", {
+          groupId: stnGroupId,
+          derivedFrom: stationLayerId,
+          sampleTimes: stationLayer?.sampleTimes,
+          file: stationLayer?.file || win?.obsTime,
+          obsTime: stationLayer?.obsTime || stationLayer?.file || win?.obsTime,
+        }, win);
       }
     }
   }

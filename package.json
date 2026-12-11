@@ -1,6 +1,6 @@
 {
   "name": "micaps-web",
-  "version": "1.12.7",
+  "version": "1.12.8",
   "private": true,
   "scripts": {
     "test": "cd client && bun test",

@@ -138,6 +138,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         lineColor: defaultColor,
         derivedFrom,
         groupId: parentGroupId,
+        sampleTimes: layer?.sampleTimes,
         path: virtualPath,
         colormap,
         showFill: false,
@@ -246,6 +247,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
         lineColor: defaultColor,
         derivedFrom,
         groupId: parentGroupId,
+        sampleTimes: layer?.sampleTimes,
         path: virtualPath,
         colormap,
         showFill: Boolean(cfg.showFill),
@@ -341,6 +343,7 @@ export async function handleDerivedServerContourAction(map, layer, value, winObj
       colormap,
       derivedFrom,
       groupId: parentGroupId,
+      sampleTimes: layer?.sampleTimes,
     },
     winObj
   );
@@ -422,6 +425,9 @@ export function handleAddContourAction(map, layer, value, winObj) {
     if (existingLayer) {
       existingLayer.visible = true;
       if (parentGroupId && !existingLayer.groupId) existingLayer.groupId = parentGroupId;
+      if (Array.isArray(layer?.sampleTimes) && layer.sampleTimes.length > 0) {
+        existingLayer.sampleTimes = [...layer.sampleTimes];
+      }
       if (!existingLayer.config) existingLayer.config = {};
       if (existingLayer.config.showLine === undefined) existingLayer.config.showLine = true;
       addOrUpdateLayer(existingLayer, winObj);
@@ -438,6 +444,7 @@ export function handleAddContourAction(map, layer, value, winObj) {
         removable: true,
         derivedFrom,
         groupId: parentGroupId,
+        sampleTimes: Array.isArray(layer?.sampleTimes) ? [...layer.sampleTimes] : undefined,
         colormap: elem,
         color: defaultColor,
         config: {
@@ -539,6 +546,9 @@ export function handleAddContourAction(map, layer, value, winObj) {
             lineColor: defaultColor,
             derivedFrom,
             groupId: parentGroupId,
+            sampleTimes: layer?.sampleTimes,
+            file: layer?.file || winObj?.obsTime,
+            obsTime: layer?.obsTime || layer?.file || winObj?.obsTime,
             ...contourDefaults,
           },
           winObj
@@ -620,6 +630,9 @@ export function handleAddContourAction(map, layer, value, winObj) {
             lineColor: defaultColor,
             derivedFrom,
             groupId: parentGroupId,
+            sampleTimes: layer?.sampleTimes,
+            file: layer?.file || winObj?.obsTime,
+            obsTime: layer?.obsTime || layer?.file || winObj?.obsTime,
             ...contourDefaults,
           },
           winObj

@@ -167,6 +167,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
   }
 
   let shouldSyncObsTimeline = false;
+  let overlayAdoptedFinerTimeline = false;
   if (isObservationProduct && dataPath) {
     if (!win?._obsTimeline || isLevelChange) {
       shouldSyncObsTimeline = true;
@@ -177,6 +178,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
         const existingCadence = estimateCadenceMinutes(win._obsTimeline.files, win._obsTimelinePath);
         const incomingCadence = estimateCadenceMinutes(availableFiles, dataPath);
         shouldSyncObsTimeline = incomingCadence < existingCadence;
+        overlayAdoptedFinerTimeline = shouldSyncObsTimeline;
       }
     } else if (!isTimeStep) {
       shouldSyncObsTimeline = !isOverlayGroup || win._obsTimelinePath === dataPath;
@@ -188,10 +190,14 @@ export async function loadWeatherField(map, model, element, level, period, custo
       // Only a FRESH observation load (no timeline / file yet) jumps to the latest
       // file and resets the step length to its default. A vertical level/channel
       // step (Up/Down) or overlay add arrives here with isTimeStep=false too, but
-      // must keep the user's step length and time position. Mirrors presetLoader's freshObsLoad.
+      // must keep the user's step length and time position — EXCEPT when an overlay
+      // adopts a finer-cadence timeline (e.g. Cloud over Upper-Air), which resets
+      // the step length to the newly focused cadence's default.
       const freshObsLoad = !isTimeStep && !isOverlayAdd && !isLevelChange && !win?._obsTimeline && !win?.obsTime;
-      const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, win?.title || name, win, {
+      const syncTitle = isOverlayAdd ? (name || dataPath) : (win?.title || name);
+      const syncFile = await syncObservationTimeline(dataPath, customOptions?.obsFile || win?.obsTime, syncTitle, win, {
         forceLatest: freshObsLoad,
+        resetStep: overlayAdoptedFinerTimeline,
         matchByTimestamp: isOverlayAdd || isLevelChange,
         level: targetLevel,
       });

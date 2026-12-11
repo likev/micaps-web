@@ -159,17 +159,31 @@
   // Generate or extract samples per layer for lanes
   let laneData = $derived(
     weatherLayers.filter((l) => l.visible !== false).map((layer) => {
-      let samples = [];
-      const cadence = layer.sampleCadenceMinutes ||
-        (layer.element?.includes("RADAR") ? 5 :
-        layer.element?.includes("SAT") || layer.element?.includes("IR") ? 10 :
-        layer.model?.includes("SURFACE") ? 60 :
-        layer.model?.includes("UPPER_AIR") ? 720 : 60);
+      // Derived layers share the exact sample-tick-bar cadence & timestamps of their source parent layer
+      const parentLayer = layer.derivedFrom
+        ? weatherLayers.find((w) => w && w !== layer && w.id === layer.derivedFrom)
+        : null;
+      const sampleSource = parentLayer || layer;
+      const effectiveSampleTimes =
+        (Array.isArray(parentLayer?.sampleTimes) && parentLayer.sampleTimes.length > 0)
+          ? parentLayer.sampleTimes
+          : layer.sampleTimes;
+      const effectiveObsFiles =
+        (Array.isArray(parentLayer?.obsFiles) && parentLayer.obsFiles.length > 0)
+          ? parentLayer.obsFiles
+          : layer.obsFiles;
 
-      if (Array.isArray(layer.sampleTimes) && layer.sampleTimes.length > 0) {
-        samples = layer.sampleTimes.map((t) => parseTimestamp(t)).filter((t) => t !== null);
-      } else if (Array.isArray(layer.obsFiles) && layer.obsFiles.length > 0) {
-        samples = layer.obsFiles.map((f) => parseTimestamp(f)).filter((ts) => ts !== null);
+      let samples = [];
+      const cadence = sampleSource.sampleCadenceMinutes ||
+        (sampleSource.element?.includes("RADAR") ? 5 :
+        sampleSource.element?.includes("SAT") || sampleSource.element?.includes("IR") ? 10 :
+        sampleSource.model?.includes("SURFACE") ? 60 :
+        sampleSource.model?.includes("UPPER_AIR") ? 720 : 60);
+
+      if (Array.isArray(effectiveSampleTimes) && effectiveSampleTimes.length > 0) {
+        samples = effectiveSampleTimes.map((t) => parseTimestamp(t)).filter((t) => t !== null);
+      } else if (Array.isArray(effectiveObsFiles) && effectiveObsFiles.length > 0) {
+        samples = effectiveObsFiles.map((f) => parseTimestamp(f)).filter((ts) => ts !== null);
       } else {
         // Anchor simulated cadence samples to absolute wall-clock time grid (§2.3)
         const cadenceMs = cadence * 60 * 1000;
@@ -181,7 +195,10 @@
       }
 
       samples.sort((a, b) => a - b);
-      const resolution = resolveLayerTime(layer, cursorMs, { forceLatestAt: mode === "live" });
+      const layerForResolve = parentLayer && effectiveSampleTimes !== layer.sampleTimes
+        ? { ...layer, sampleTimes: effectiveSampleTimes }
+        : layer;
+      const resolution = resolveLayerTime(layerForResolve, cursorMs, { forceLatestAt: mode === "live" });
 
       return {
         layer,

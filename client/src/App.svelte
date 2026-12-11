@@ -1291,6 +1291,7 @@
     win.loadSeq = loadSeq;
     win._forecastRefreshSeq = (win._forecastRefreshSeq || 0) + 1;
     const previousGroupId = win.activeGroup?.id;
+    const prevFocusedId = win.activeGroup?.focusedGroupId || win.focusedGroupId || previousGroupId;
     const existingWinLayers = getLayersForWindow(win.id) || [];
     const hasExistingWeather = existingWinLayers.some(
       (l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles")
@@ -1419,6 +1420,7 @@
     // v1.1.0: step already coerced above (upper 12h 08:00/20:00, surface 3h);
     // re-validate here in case the loader ran from another entry point.
     const focusedAfterLoad = getFocusedDatasetGroup(win) || groupCopy;
+    const focusSwitchedOnOverlay = Boolean(isOverlayLoad && focusedAfterLoad?.id && focusedAfterLoad.id !== prevFocusedId);
     if (win.isObservation && win._obsTimeline) {
       try {
         const t = win._obsTimeline;
@@ -1432,7 +1434,7 @@
           isHighCadence: isRadarOrHighCadenceGroup(focusedAfterLoad),
           path: t.path || focusedAfterLoad?.path || focusedAfterLoad?.id || "",
         });
-        let step = parseFloat(win.stepLength);
+        let step = focusSwitchedOnOverlay ? parseFloat(t.stepLength) : parseFloat(win.stepLength);
         if (!validSteps.includes(step)) step = parseFloat(t.stepLength);
         if (!validSteps.includes(step)) step = defaultStep;
         if (!isOverlayLoad && previousGroupId !== groupCopy.id) step = defaultStep;

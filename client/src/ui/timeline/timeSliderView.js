@@ -315,12 +315,25 @@ export function setTimelineMode(mode, customData = {}) {
   if (customData.initCycle) timelineState.currentInitCycle = customData.initCycle;
 
   if (timelineState.currentMode === "obs") {
-    // Priority: explicit isUpper > path check (reliable) > winTitle heuristic (brittle — e.g. surface product named "upper")
-    timelineState.isUpperAirMode = Boolean(
-      customData.isUpper ||
-      (customData.path && customData.path.includes("UPPER_AIR")) ||
-      (customData.winTitle && (customData.winTitle.toLowerCase().includes("upper") || customData.winTitle.toLowerCase().includes("sounding")))
-    );
+    // Priority: explicit isUpper boolean > path check (reliable) > winTitle heuristic (brittle — e.g. combined overlay title)
+    if (customData.isUpper !== undefined) {
+      timelineState.isUpperAirMode = Boolean(customData.isUpper);
+    } else {
+      const upperPath = String(customData.path || "").toUpperCase();
+      const isNonUpperPath =
+        upperPath.includes("SATELLITE") ||
+        upperPath.includes("FY4") ||
+        upperPath.includes("FY2") ||
+        upperPath.includes("SURFACE") ||
+        upperPath.includes("SWAN") ||
+        upperPath.includes("RADAR") ||
+        upperPath.includes("CLDAS");
+      timelineState.isUpperAirMode = !isNonUpperPath && Boolean(
+        upperPath.includes("UPPER_AIR") ||
+        upperPath.includes("TLOGP") ||
+        (customData.winTitle && (customData.winTitle.toLowerCase().includes("upper") || customData.winTitle.toLowerCase().includes("sounding")))
+      );
+    }
   } else {
     timelineState.isUpperAirMode = false;
   }

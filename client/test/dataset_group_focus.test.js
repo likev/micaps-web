@@ -19,6 +19,8 @@ import { loadPresetGroup } from "../src/services/presetLoader.js";
 import { changeVerticalLevel } from "../src/services/levelController.js";
 import { cancelScheduledPrefetch } from "../src/services/prefetchService.js";
 import { getLayersForWindow, clearLayersForWindow } from "../src/ui/layers/layerStore.js";
+import { syncObservationTimeline } from "../src/utils/timelineSync.js";
+import { getObsStepOptions, isSatelliteGroup } from "../src/ui/timeline/timelineMath.js";
 import { clearDataCache } from "../src/api/apiClient.js";
 import { createMockMap } from "./helpers/mockMap.js";
 
@@ -381,9 +383,12 @@ describe("Dataset Layer Grouping & Focused Group Ownership", () => {
       let live = getLayersForWindow(win);
       expect(live.some((l) => l.id === "upperair-obs-500" && l.groupId === "composite-upperair-500")).toBe(true);
       expect(live.some((l) => l.id === "contour-sounding-hgt-500")).toBe(true);
-      // Every derived sounding contour belongs to Upper-Air group
+      // Every derived sounding contour belongs to Upper-Air group AND inherits parent's exact sampleTimes
+      const uaStation = live.find((l) => l.id === "upperair-obs-500");
+      expect(Array.isArray(uaStation?.sampleTimes) && uaStation.sampleTimes.length > 0).toBe(true);
       for (const c of live.filter((l) => l.id.startsWith("contour-sounding-"))) {
         expect(getLayerGroupId(c, win.activeGroup, live)).toBe("composite-upperair-500");
+        expect(c.sampleTimes).toEqual(uaStation.sampleTimes);
       }
 
       // 2. Overlay FY-4B Cloud (Ch12)
@@ -426,6 +431,79 @@ describe("Dataset Layer Grouping & Focused Group Ownership", () => {
       expect(live.some((l) => l.id === "upperair-obs-700")).toBe(true);
       expect(live.some((l) => l.id === "contour-sounding-hgt-700")).toBe(true);
     });
+
+    it("updates timeline mode, step options, and stepLength when overlaying FY-4B Cloud onto Upper-Air", async () => {
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes("/api/catalog/tree") && u.includes("UPPER_AIR")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              { name: "20261016080000.000", size: 5000 },
+              { name: "20261016200000.000", size: 5000 },
+            ],
+          };
+        }
+        if (u.includes("/api/catalog/tree") && u.includes("FY4B")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              { name: "C012_20261016080000_FY4B.AWX", size: 5000 },
+              { name: "C012_20261016081500_FY4B.AWX", size: 5000 },
+              { name: "C012_20261016083000_FY4B.AWX", size: 5000 },
+              { name: "C012_20261016084500_FY4B.AWX", size: 5000 },
+              { name: "C012_20261016090000_FY4B.AWX", size: 5000 },
+            ],
+          };
+        }
+        if (u.includes("/api/data/station")) {
+          return { ok: true, status: 200, json: async () => MOCK_SOUNDING_STATIONS };
+        }
+        return { ok: true, status: 200, json: async () => makeMockGrid(270) };
+      };
+
+      // 1. Load Upper-Air 500 hPa (12h upper-air timeline)
+      applyPresetToWindow(win, UPPER_AIR_GROUP, 500);
+      await loadPresetGroup(map, win.activeGroup, 24, 500, win, false, ++win.loadSeq);
+      expect(win._obsTimeline.isUpper).toBe(true);
+      expect(win._obsTimeline.stepLength).toBe(12);
+
+      // 2. Overlay FY-4B Cloud (combined win.title still contains "Upper-Air Sounding"!)
+      const overlayRes = applyOverlayPresetToWindow(win, CLOUD_GROUP, 12);
+      expect(win.title).toContain("Upper-Air Sounding");
+      await loadPresetGroup(map, win.activeGroup, 24, 12, win, false, ++win.loadSeq, {
+        overlay: true,
+        overlayLayers: overlayRes.addedLayers,
+      });
+
+      // Timeline must switch out of Upper-Air mode and adopt Cloud's step options & default step
+      expect(win._obsTimeline.isUpper).toBe(false);
+      expect(win._obsTimelinePath).toBe("SATELLITE/FY4B/L1/CHINA");
+      expect(win._obsTimeline.stepLength).toBe(3);
+      expect(win.stepLength).toBe(3);
+
+      const focused = getFocusedDatasetGroup(win);
+      const stepOpts = getObsStepOptions({
+        isUpper: win._obsTimeline.isUpper,
+        isSatellite: isSatelliteGroup(focused),
+        path: win._obsTimelinePath,
+      });
+      expect(stepOpts).toEqual([0.25, 0.5, 1, 3, 6, 12, 24]);
+
+      // Direct guard: syncObservationTimeline must not misclassify SATELLITE path when winTitle contains "Upper-Air"
+      const directWin = { id: "win-direct", stepLength: 12 };
+      await syncObservationTimeline(
+        "SATELLITE/FY4B/L1/CHINA",
+        "20261016080000.000",
+        "500 hPa Upper-Air Sounding + FY-4B CHINA (Ch12)",
+        directWin,
+        { forceLatest: false, resetStep: true, matchByTimestamp: true, level: 12 }
+      );
+      expect(directWin._obsTimeline.isUpper).toBe(false);
+      expect(directWin._obsTimeline.stepLength).toBe(3);
+    });
   });
 
   describe("4. UI Component & App Wiring", () => {
@@ -448,6 +526,10 @@ describe("Dataset Layer Grouping & Focused Group Ownership", () => {
       const tsSrc = readSrc("components/TimeSlider.svelte");
       expect(tsSrc).toContain("getFocusedDatasetGroup");
       expect(tsSrc).toContain("focusedLayers");
+
+      const mtSrc = readSrc("components/timeline/MultiTrackTimeline.svelte");
+      expect(mtSrc).toContain("layer.derivedFrom");
+      expect(mtSrc).toContain("effectiveSampleTimes");
     });
 
     it("App.svelte wires dataset group focus, visibility, removal, and Up/Down stepping to focused group", () => {
