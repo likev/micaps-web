@@ -55,14 +55,17 @@ export function buildLegendItems(winOrId, legendsMap = windowLegends, winResolve
 
   let livePrefix = null;
   let liveWin = null;
-  if (winOrId && typeof winOrId === "object" && typeof winOrId.winIdx === "number") {
-    livePrefix = `W${winOrId.winIdx + 1}`;
+  if (winOrId && typeof winOrId === "object") {
+    liveWin = winOrId;
+    if (typeof winOrId.winIdx === "number") {
+      livePrefix = `W${winOrId.winIdx + 1}`;
+    }
   }
   const resolver = winResolver || defaultWinResolver || getWindowById;
-  if (!livePrefix && typeof resolver === "function") {
+  if (!liveWin && typeof resolver === "function") {
     try {
       liveWin = resolver(winId);
-      if (liveWin && typeof liveWin.winIdx === "number") livePrefix = `W${liveWin.winIdx + 1}`;
+      if (liveWin && typeof liveWin.winIdx === "number" && !livePrefix) livePrefix = `W${liveWin.winIdx + 1}`;
     } catch {}
   }
 
@@ -167,28 +170,29 @@ export function buildLegendItems(winOrId, legendsMap = windowLegends, winResolve
     let isDesync = Boolean(item.isDesync);
 
     if (layer) {
-      if (layer.resolved) {
-        resolvedTimeZ = layer.resolved.actualTimeZ;
-        ageStr = layer.resolved.ageStr;
-        timeBadge = resolvedTimeZ && ageStr ? `${resolvedTimeZ} (${ageStr})` : (resolvedTimeZ || null);
-        status = layer.resolved.status;
-        statusIcon = layer.resolved.statusIcon;
-        statusText = layer.resolved.statusText;
-        isStale = layer.resolved.isStale;
-        isHardStale = layer.resolved.isHardStale;
-        isDesync = layer.resolved.isDesync;
-      } else if (liveWin) {
-        const cursor = liveWin.obsTime || (liveWin.period !== undefined ? { cycle: liveWin.forecastCycle, period: liveWin.period } : Date.now());
+      let liveResolved = null;
+      if (liveWin) {
+        const cursor = liveWin.isObservation
+          ? (liveWin.wallClockCursor || liveWin.obsTime || Date.now())
+          : (liveWin.forecastCycle && liveWin.period !== undefined
+              ? { cycle: liveWin.forecastCycle, period: liveWin.period }
+              : (liveWin.wallClockCursor || liveWin.obsTime || Date.now()));
         const res = resolveLayerTime(layer, cursor);
-        resolvedTimeZ = res?.actualTimeZ;
-        ageStr = res?.ageStr;
+        if (res && res.actualTimeZ && res.actualTimeZ !== "--:--Z") {
+          liveResolved = res;
+        }
+      }
+      const chosen = liveResolved || layer.resolved || null;
+      if (chosen) {
+        resolvedTimeZ = chosen.actualTimeZ;
+        ageStr = chosen.ageStr;
         timeBadge = resolvedTimeZ && ageStr ? `${resolvedTimeZ} (${ageStr})` : (resolvedTimeZ || null);
-        status = res?.status || status;
-        statusIcon = res?.statusIcon || statusIcon;
-        statusText = res?.statusText || statusText;
-        isStale = Boolean(res?.isStale);
-        isHardStale = Boolean(res?.isHardStale);
-        isDesync = Boolean(res?.isDesync);
+        status = chosen.status || status;
+        statusIcon = chosen.statusIcon || statusIcon;
+        statusText = chosen.statusText || statusText;
+        isStale = Boolean(chosen.isStale);
+        isHardStale = Boolean(chosen.isHardStale);
+        isDesync = Boolean(chosen.isDesync);
       }
     }
 

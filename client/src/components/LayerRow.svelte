@@ -2,7 +2,7 @@
   import { isWindRelated, isUpperAirStationLayer, getStationDatasetType } from "../ui/layers/layerDefaults.js";
   import { buildLevelsFromInterval } from "../layers/contour/contourLevels.js";
   import { getPaletteCategory, listPaletteFiles } from "../utils/paletteLoader.js";
-  import { parseOffset, formatOffset, resolveLayerTime, parseTimestamp, getReferenceNowMs } from "../utils/timeResolver.js";
+  import { parseOffset, formatOffset, resolveLayerTime, parseTimestamp, getReferenceNowMs, isBasemapLayer } from "../utils/timeResolver.js";
   import StationFilter from "./StationFilter.svelte";
   import { localizeEntityName, getGlobalLocale, t } from "../lib/stores/i18n.svelte.js";
 
@@ -262,7 +262,7 @@
         <span class="chip-status-dot" style="color: var(--text-secondary, #8b949e);">⊘</span>
         <span class="chip-time">{currentLocale === "zh" ? "暂无数据" : "No Data"}</span>
       </span>
-    {:else if resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
+    {:else if !isBasemapLayer(layer) && resolvedStatus && resolvedStatus.actualTimeZ && resolvedStatus.actualTimeZ !== "--:--Z"}
       <span
         class="layer-row-time-chip"
         class:status-desync={resolvedStatus.isDesync}
@@ -274,7 +274,9 @@
           {resolvedStatus.statusIcon}
         </span>
         <span class="chip-time">{resolvedStatus.actualTimeZ}</span>
-        <span class="chip-age">{resolvedStatus.ageStr}</span>
+        {#if resolvedStatus.ageStr && resolvedStatus.ageStr !== "±0m"}
+          <span class="chip-age">{resolvedStatus.ageStr}</span>
+        {/if}
       </span>
     {/if}
 
@@ -630,6 +632,26 @@
               </label>
             </div>
           {/if}
+
+          <div class="config-row station-scale-row">
+            <label for="slider-plot-scale-{layer.id}">{currentLocale === "zh" ? "填图缩放" : "Plot Scale"}</label>
+            <input
+              type="range"
+              id="slider-plot-scale-{layer.id}"
+              class="slider-plot-scale"
+              min="70"
+              max="160"
+              step="5"
+              value={Math.round((layer.config?.plotScale ?? 1.0) * 100)}
+              oninput={(e) => handleConfigChange("plotScale", parseInt(e.target.value, 10) / 100)}
+            />
+            <button
+              type="button"
+              class="btn-plot-scale-val"
+              title={currentLocale === "zh" ? "点击重置为 1.0x" : "Click to reset to 1.0x"}
+              onclick={() => handleConfigChange("plotScale", 1.0)}
+            >{(layer.config?.plotScale ?? 1.0).toFixed(2)}x</button>
+          </div>
 
           {#if stationType !== "tlogp" && layer.element !== "TLOGP" && !(layer.path && layer.path.includes("TLOGP")) && !(layer.id && layer.id.includes("tlogp"))}
             <div class="config-row wind-contour-row">
@@ -1388,6 +1410,35 @@
     border-radius: 4px;
     padding: 3px 5px;
     font-size: 10px;
+  }
+
+  .station-scale-row {
+    align-items: center;
+    gap: 8px;
+  }
+
+  .slider-plot-scale {
+    flex: 1;
+    min-width: 80px;
+    accent-color: var(--accent-blue, #58a6ff);
+    cursor: pointer;
+  }
+
+  .btn-plot-scale-val {
+    min-width: 44px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+    background: var(--bg-input, rgba(255, 255, 255, 0.06));
+    color: var(--text-primary, #e6edf3);
+    font-family: 'SF Mono', ui-monospace, monospace;
+    font-size: 11px;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  .btn-plot-scale-val:hover {
+    border-color: var(--accent-blue, #58a6ff);
   }
 
   .wind-contour-row {

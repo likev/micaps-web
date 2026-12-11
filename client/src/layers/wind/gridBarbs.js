@@ -58,22 +58,27 @@ export function renderGridWindBarbs(map, gridData) {
         const x0 = sx, y0 = sy;
         const x1 = x0 + dx * staffLen, y1 = y0 + dy * staffLen;
 
-        // Color coding by speed
+        // Theme-aware color coding by wind speed (dark vs light paper basemap)
+        const isLight = map.__basemapScheme === "light";
         if (speed > 25) {
-          ctx.strokeStyle = "rgba(240, 100, 30, 0.9)";
-          ctx.fillStyle = "rgba(240, 100, 30, 0.9)";
+          const c = isLight ? "rgba(194, 65, 12, 0.95)" : "rgba(240, 100, 30, 0.92)";
+          ctx.strokeStyle = c;
+          ctx.fillStyle = c;
         } else if (speed > 15) {
-          ctx.strokeStyle = "rgba(230, 200, 40, 0.9)";
-          ctx.fillStyle = "rgba(230, 200, 40, 0.9)";
+          const c = isLight ? "rgba(180, 83, 9, 0.95)" : "rgba(230, 200, 40, 0.92)";
+          ctx.strokeStyle = c;
+          ctx.fillStyle = c;
         } else if (speed > 8) {
-          ctx.strokeStyle = "rgba(80, 220, 120, 0.85)";
-          ctx.fillStyle = "rgba(80, 220, 120, 0.85)";
+          const c = isLight ? "rgba(21, 128, 61, 0.92)" : "rgba(80, 220, 120, 0.88)";
+          ctx.strokeStyle = c;
+          ctx.fillStyle = c;
         } else {
-          ctx.strokeStyle = "rgba(100, 190, 255, 0.8)";
-          ctx.fillStyle = "rgba(100, 190, 255, 0.8)";
+          const c = isLight ? "rgba(29, 78, 216, 0.88)" : "rgba(100, 190, 255, 0.85)";
+          ctx.strokeStyle = c;
+          ctx.fillStyle = c;
         }
 
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = isLight ? 1.45 : 1.3;
         ctx.beginPath();
         ctx.arc(x0, y0, 1.8, 0, Math.PI * 2);
         ctx.fill();
@@ -115,6 +120,7 @@ export function renderGridWindBarbs(map, gridData) {
 
   draw();
 
+  map._redrawGridWindBarbs = draw;
   map._windBarbMoveListener = throttledDraw;
   map._windBarbMoveEndListener = onMoveEnd;
   map._windBarbResizeListener = onResize;
@@ -144,6 +150,7 @@ export function removeGridWindBarbs(map = null) {
       map.off("resize", map._windBarbResizeListener);
       map._windBarbResizeListener = null;
     }
+    map._redrawGridWindBarbs = null;
     const container = map.getContainer ? map.getContainer() : null;
     const canvas = container?.querySelector ? container.querySelector(".wind-barb-canvas") : null;
     if (canvas) {

@@ -403,6 +403,9 @@ export function autoSaveLayerConfig(layer) {
             if (layer.config.showDTD !== undefined) pLayer.render.showDTD = layer.config.showDTD;
             if (layer.config.showStreamlines !== undefined) pLayer.render.showStreamlines = layer.config.showStreamlines;
             if (layer.config.showStationId !== undefined) pLayer.render.showStationId = layer.config.showStationId;
+            if (typeof layer.config.plotScale === "number" && Number.isFinite(layer.config.plotScale)) {
+              pLayer.render.plotScale = layer.config.plotScale;
+            }
             if (pLayer.config) Object.assign(pLayer.config, pLayer.render);
 
             // Station filter rules & logic

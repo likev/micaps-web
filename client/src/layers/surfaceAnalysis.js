@@ -83,10 +83,45 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
       return { lines: [], fills: [], gridData: null };
     }
 
-    const { points, values } = extractPointsAndValues(stationsGeoJSON.features, cfg.extract, null);
+    const isPrecip = /^RAIN/i.test(elementKey);
+    const extracted = extractPointsAndValues(stationsGeoJSON.features, cfg.extract, null);
+    let points = extracted.points;
+    let values = extracted.values;
     if (points.length < 3) {
       console.warn(`[SurfaceAnalysis] Fewer than 3 stations have valid ${cfg.name} measurements`);
       return null;
+    }
+
+    // For surface precipitation (e.g. RAIN6), dry stations typically omit the rain_6h
+    // property rather than reporting 0. Without 0 mm anchors at those reporting stations,
+    // Delaunay linear interpolation stretches large artificial green triangles across dry
+    // regions (Tibet/ocean). Add 0 mm anchors for stations that reported valid surface
+    // observations (SLP/temp/vis) without rain_6h.
+    if (isPrecip && points.length < stationsGeoJSON.features.length) {
+      const seenCoords = new Set(points.map((pt) => `${pt[0].toFixed(3)},${pt[1].toFixed(3)}`));
+      const augmentedPoints = [...points];
+      const augmentedValues = [...values];
+      for (const f of stationsGeoJSON.features) {
+        if (!f?.geometry || !Array.isArray(f.geometry.coordinates) || f.geometry.coordinates.length < 2) continue;
+        const [lon, lat] = f.geometry.coordinates;
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+        const key = `${lon.toFixed(3)},${lat.toFixed(3)}`;
+        if (seenCoords.has(key)) continue;
+        const p = f.properties || {};
+        const hasSurfaceObs =
+          typeof p.slp === "number" ||
+          typeof p.temperature === "number" ||
+          typeof p.temp === "number" ||
+          typeof p.visibility === "number" ||
+          typeof p.wind_speed === "number";
+        if (hasSurfaceObs) {
+          seenCoords.add(key);
+          augmentedPoints.push([lon, lat]);
+          augmentedValues.push(0);
+        }
+      }
+      points = augmentedPoints;
+      values = augmentedValues;
     }
 
     const padding = typeof options.padding === "number" ? options.padding : 1.0;
@@ -96,9 +131,10 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
       return null;
     }
 
+    const defaultMaxDist = isPrecip ? 1.5 : 3.0;
     const maxDistance = typeof options.maxDistance === "number"
       ? options.maxDistance
-      : (options.maxDistance === false || options.maxDistance === null ? null : 3.0);
+      : (options.maxDistance === false || options.maxDistance === null ? null : defaultMaxDist);
     const interpolated = interpolateAndSmoothGrid(points, values, x, y, 1, 0.45, maxDistance);
     if (!interpolated) {
       console.warn(`[SurfaceAnalysis] Grid interpolation failed for ${cfg.name}`);

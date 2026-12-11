@@ -202,6 +202,53 @@ export function updateMapLibreContour(map, isobands, isolines, options = {}) {
         },
       });
     }
+
+    // MapLibre GL v5 using local Canvas SDF glyphs (no style.glyphs URL) can skip
+    // initial symbol placement for newly added GeoJSON line-symbol layers until the
+    // camera transform ticks once AFTER the GeoJSON source finishes tiling (`idle`).
+    // Wait for `idle` (with a fallback timer) and, only if 0 labels rendered despite
+    // visible features, perform one imperceptible zoom nudge so labels appear right away.
+    if (
+      visibleLabel &&
+      hasLabelData &&
+      typeof map.queryRenderedFeatures === "function" &&
+      typeof map.jumpTo === "function" &&
+      typeof map.getZoom === "function"
+    ) {
+      if (!map.__pendingLabelLayerIds) map.__pendingLabelLayerIds = new Set();
+      map.__pendingLabelLayerIds.add(isolineLabelLayerId);
+      const runPlacementCheck = () => {
+        if (map.__labelPlacementTimer) {
+          clearTimeout(map.__labelPlacementTimer);
+          map.__labelPlacementTimer = null;
+        }
+        map.__labelPlacementScheduled = false;
+        const ids = Array.from(map.__pendingLabelLayerIds || []);
+        map.__pendingLabelLayerIds?.clear();
+        try {
+          const activeIds = ids.filter((id) => map.getLayer?.(id) && map.getLayoutProperty?.(id, "visibility") !== "none");
+          if (activeIds.length === 0) return;
+          const rendered = map.queryRenderedFeatures({ layers: activeIds });
+          if (!rendered || rendered.length === 0) {
+            const z = map.getZoom();
+            if (Number.isFinite(z)) {
+              const dir = map.__labelNudgeDir === -1 ? 1 : -1;
+              map.__labelNudgeDir = dir;
+              map.jumpTo({ zoom: z + dir * 1e-3 });
+            }
+          }
+        } catch {}
+      };
+      if (!map.__labelPlacementScheduled) {
+        map.__labelPlacementScheduled = true;
+        if (typeof map.once === "function") {
+          map.once("idle", runPlacementCheck);
+        }
+        if (typeof setTimeout === "function") {
+          map.__labelPlacementTimer = setTimeout(runPlacementCheck, 1500);
+        }
+      }
+    }
   }
 }
 

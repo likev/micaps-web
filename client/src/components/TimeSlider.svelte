@@ -340,6 +340,7 @@
   function handleObsRangeChange(hours) {
     const tl = timelinesByWindow[winId] || getOrCreateTimeline(winId);
     tl.obsRangeHours = hours;
+    tl._userSelectedObsRange = true;
     syncSliderObsFiles(tl, allStepFilteredObs, activeObsFile);
   }
 

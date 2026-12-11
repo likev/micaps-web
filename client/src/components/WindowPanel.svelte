@@ -291,7 +291,7 @@
     z-index: 450;
     user-select: none;
     pointer-events: auto;
-    max-width: min(85%, 680px);
+    max-width: min(92%, 820px);
     box-sizing: border-box;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;

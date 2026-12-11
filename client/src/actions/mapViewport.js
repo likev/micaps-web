@@ -1,5 +1,6 @@
 // mapViewport.js - Svelte action for mounting and tearing down a MapLibre instance
 import { createMapInstance, setActiveMap } from "../map/mapInstance.js";
+import { createCanvas2DMapFallback } from "../map/canvas2dMapFallback.js";
 import { setMapInstance } from "../lib/stores/tabs.svelte.js";
 
 export function mapViewport(node, options = {}) {
@@ -9,6 +10,15 @@ export function mapViewport(node, options = {}) {
 
   try {
     map = createMapInstance(node, options);
+  } catch (err) {
+    console.warn("[mapViewport] WebGL map unavailable, falling back to Canvas2D renderer:", err?.message || err);
+    try {
+      map = createCanvas2DMapFallback(node, options);
+    } catch (fallbackErr) {
+      console.error("[mapViewport] Canvas2D fallback failed:", fallbackErr);
+    }
+  }
+  if (map) {
     setMapInstance(winId, map);
     if (options.isActive) {
       setActiveMap(map);
@@ -16,8 +26,6 @@ export function mapViewport(node, options = {}) {
     if (typeof options.onMapCreated === "function") {
       options.onMapCreated(map);
     }
-  } catch (err) {
-    console.error("[mapViewport] Error initializing map:", err);
   }
 
   const resizeObserver = new ResizeObserver(() => {

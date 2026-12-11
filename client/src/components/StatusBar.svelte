@@ -88,7 +88,11 @@
       const res = await fetchStatus(abortController.signal);
       if (res && res.status === "ok") {
         statusState = res.mock_mode ? "warning" : "connected";
-        statusText = res.mock_mode ? "MOCK" : `CASSANDRA :${res.cassandra_port ?? 8000}`;
+        statusText = res.mock_mode
+          ? "MOCK"
+          : (res.cassandra_host
+              ? `CASSANDRA ${res.cassandra_host}:${res.cassandra_port ?? 9042}`
+              : `CASSANDRA :${res.cassandra_port ?? 9042}`);
         app.status = "connected";
         app.isMock = Boolean(res.mock_mode);
       } else {

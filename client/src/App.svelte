@@ -1802,7 +1802,7 @@
       : (payload?.winId ? [getWindowById(payload.winId)].filter(Boolean) : (activeWin ? [activeWin] : []));
     const sweepGen = isShared ? beginSharedSweep(activeTab) : 0;
 
-    for (const win of targets) {
+    const runTarget = async (win) => {
       if (!sharedSweepAlive(activeTab, sweepGen)) return;
       const map = getMapInstance(win.id);
       const loadSeq = (win.loadSeq || 0) + 1;
@@ -1873,6 +1873,7 @@
             }
           }
         }
+        updateWindowTitle(win);
         if (map) {
           // NOTE: no pre-load teardown here. Teardown of the previous
           // time-step's wind/barbs/raster happens inside
@@ -1934,6 +1935,7 @@
             }
           }
         }
+        updateWindowTitle(win);
         if (map && win.activeGroup) {
           const isStrictSplit = activeTab?.autoAllocation === "model" || activeTab?.autoAllocation === "step";
           await loadPresetGroup(
@@ -1948,9 +1950,16 @@
           );
         }
       }
+      if (!sharedSweepAlive(activeTab, sweepGen)) return;
       updateWindowTitle(win);
       syncLayersState(win.id);
       syncLegendState(win.id);
+    };
+
+    if (targets.length > 1) {
+      await Promise.all(targets.map((win) => runTarget(win)));
+    } else if (targets.length === 1) {
+      await runTarget(targets[0]);
     }
   }
 

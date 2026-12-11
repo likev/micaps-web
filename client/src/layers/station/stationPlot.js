@@ -110,15 +110,17 @@ export function renderStationPlotToCanvas(ctx, p, cx, cy, cfg = {}, scale = 1.0,
   const hasDTDPlot = Boolean(showDTD && dtd && isAllowed("DTD") && allowField("DTD"));
   const hasVisPlot = Boolean(showVisibility && vis && isAllowed("Visibility") && allowField("Visibility"));
 
+  const hasCloudCircle = Boolean(showCloud && isAllowed("Cloud"));
+
   // 1. Wind Barb
   if (showWind && isAllowed("Wind") && allowField("Wind") && ws !== null && ws >= 1.5) {
     if (wd !== null && wd >= 0 && wd <= 360) {
-      drawWindBarbCanvas(ctx, cx, cy, ws, wd, scale, theme.wind.color);
+      drawWindBarbCanvas(ctx, cx, cy, ws, wd, scale, theme.wind.color, cfg.__themeId || cfg.scheme || "dark", hasCloudCircle);
     }
   }
 
   // 2. Center Sky Cover or Station Dot
-  if (showCloud && isAllowed("Cloud")) {
+  if (hasCloudCircle) {
     drawSkyCoverCanvas(ctx, cx, cy, cloudCover, scale, theme.sky);
   } else {
     ctx.beginPath();

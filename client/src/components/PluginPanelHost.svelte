@@ -8,7 +8,7 @@
     if (positions[key]) return positions[key];
     return {
       right: 18 + (idx % 4) * 24,
-      top: 66 + (idx % 4) * 28,
+      top: 92 + (idx % 4) * 28,
     };
   }
 
@@ -22,7 +22,7 @@
       startX: e.clientX,
       startY: e.clientY,
       origRight: Math.max(8, window.innerWidth - rect.right),
-      origTop: Math.max(48, rect.top),
+      origTop: Math.max(84, rect.top),
     };
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", stopDrag);
@@ -36,7 +36,7 @@
       ...positions,
       [dragState.key]: {
         right: Math.max(8, Math.min(window.innerWidth - 180, dragState.origRight - dx)),
-        top: Math.max(48, Math.min(window.innerHeight - 100, dragState.origTop + dy)),
+        top: Math.max(84, Math.min(window.innerHeight - 100, dragState.origTop + dy)),
       },
     };
   }
@@ -104,7 +104,7 @@
         style:top="{pos.top}px"
         style:right="{pos.right}px"
         style:width="{panel.width || 340}px"
-        style:max-height="{Math.max(220, panel.height || 420)}px"
+        style:max-height="min(calc(100vh - 165px), {Math.max(220, panel.height || 420)}px)"
         data-plugin-id={panel.pluginId}
       >
         <header
@@ -136,7 +136,7 @@
     position: fixed;
     inset: 0;
     pointer-events: none;
-    z-index: 620;
+    z-index: 680;
   }
 
   .plugin-floating-panel {

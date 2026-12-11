@@ -254,6 +254,11 @@ export function applyBasemapScheme(map, schemeName) {
       updateVisibleMarkersForMap(map);
     }
   } catch {}
+  try {
+    if (typeof map._redrawGridWindBarbs === "function") {
+      map._redrawGridWindBarbs();
+    }
+  } catch {}
 
   // Persist choice for next load — does NOT touch UI chrome (web client unchanged)
   try { if (typeof localStorage !== "undefined") localStorage.setItem("micaps-basemap-scheme", scheme.id); } catch {}

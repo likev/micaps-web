@@ -884,7 +884,7 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
         label,
         percent: startPct,
         isFirst: i === 0,
-        isLast: false,
+        isLast: i === N - 1,
         color: cStr,
       });
     }
@@ -941,7 +941,9 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
     }
   }
 
-  // Label density management:
+  // Label density management with percent-spacing collision guard so
+  // dense palettes (e.g. 22-stop Rain XML) and right-clustered scales (e.g. RH 90/100 %)
+  // never collide on the legend bar.
   const totalTicks = ticks.length;
   if (totalTicks <= 9) {
     for (const t of ticks) t.showLabel = true;
@@ -953,6 +955,24 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
       const isZero = Math.abs(ticks[i].value) < 1e-4;
       const isStep = i % stride === 0;
       ticks[i].showLabel = isFirst || isLast || isZero || isStep;
+    }
+  }
+  if (totalTicks >= 3) {
+    const firstPct = ticks[0].percent ?? 0;
+    const lastPct = ticks[totalTicks - 1].percent ?? 100;
+    const lastLabelLen = String(ticks[totalTicks - 1].label || "").length;
+    const minEndGap = Math.max(11, Math.min(18, lastLabelLen * 2.2));
+    let prevShownPct = firstPct;
+    for (let i = 1; i < totalTicks - 1; i++) {
+      if (!ticks[i].showLabel) continue;
+      const pct = ticks[i].percent ?? 0;
+      const labelLen = String(ticks[i].label || "").length;
+      const minGap = Math.max(9.5, Math.min(14, labelLen * 2.4));
+      if (pct - prevShownPct < minGap || lastPct - pct < minEndGap) {
+        ticks[i].showLabel = false;
+      } else {
+        prevShownPct = pct;
+      }
     }
   }
 

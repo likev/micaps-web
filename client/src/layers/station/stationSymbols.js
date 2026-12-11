@@ -1,7 +1,7 @@
 // stationSymbols.js - Wind barb and sky cover canvas symbol renderers (CMA & WMO compliant)
 import { getPlotTokens } from "../../map/themeTokens.js";
 
-export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color = null, themeId = "dark") {
+export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color = null, themeId = "dark", hasCloudCircle = true) {
   if (speed < 1.5) {
     // Calm surface wind: small circle removed per user request
     return;
@@ -9,11 +9,12 @@ export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color =
   const effectiveTheme = String(themeId).toLowerCase() === "black" ? "dark" : themeId;
   const windColor = color || (getPlotTokens(effectiveTheme)?.wind?.color ?? "#dee2e6");
 
-  const skyRadius = 8 * scale;
-  const staffLength = 41 * scale;
+  // Anchor tightly to station dot (3px) when sky-cover circle is off, or to circle rim (8px) when on
+  const startRadius = (hasCloudCircle ? 8 : 3) * scale;
+  const staffLength = 32 * scale;
   const angleRad = ((dir - 90) * Math.PI) / 180;
-  const xStart = cx + skyRadius * Math.cos(angleRad);
-  const yStart = cy + skyRadius * Math.sin(angleRad);
+  const xStart = cx + startRadius * Math.cos(angleRad);
+  const yStart = cy + startRadius * Math.sin(angleRad);
   const xEnd = cx + staffLength * Math.cos(angleRad);
   const yEnd = cy + staffLength * Math.sin(angleRad);
   const barbAngle = angleRad + ((70 * Math.PI) / 180);
@@ -21,7 +22,7 @@ export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color =
   ctx.save();
   ctx.strokeStyle = windColor;
   ctx.fillStyle = windColor;
-  ctx.lineWidth = 2.2 * scale;
+  ctx.lineWidth = 1.7 * scale;
   ctx.lineCap = "round";
   ctx.lineJoin = "miter";
 
@@ -38,9 +39,9 @@ export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color =
   while (remSpeed >= 18) {
     const pX = cx + pos * Math.cos(angleRad);
     const pY = cy + pos * Math.sin(angleRad);
-    const fX = pX + 17 * scale * Math.cos(barbAngle);
-    const fY = pY + 17 * scale * Math.sin(barbAngle);
-    const posNext = pos - 10 * scale;
+    const fX = pX + 13 * scale * Math.cos(barbAngle);
+    const fY = pY + 13 * scale * Math.sin(barbAngle);
+    const posNext = pos - 8 * scale;
     const pX2 = cx + posNext * Math.cos(angleRad);
     const pY2 = cy + posNext * Math.sin(angleRad);
     ctx.beginPath();
@@ -49,7 +50,7 @@ export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color =
     ctx.lineTo(pX2, pY2);
     ctx.closePath();
     ctx.fill();
-    pos -= 11 * scale;
+    pos -= 9 * scale;
     remSpeed -= 20;
   }
 
@@ -57,23 +58,23 @@ export function drawWindBarbCanvas(ctx, cx, cy, speed, dir, scale = 1.0, color =
   while (remSpeed >= 3.5) {
     const pX = cx + pos * Math.cos(angleRad);
     const pY = cy + pos * Math.sin(angleRad);
-    const bX = pX + 15 * scale * Math.cos(barbAngle);
-    const bY = pY + 15 * scale * Math.sin(barbAngle);
+    const bX = pX + 12 * scale * Math.cos(barbAngle);
+    const bY = pY + 12 * scale * Math.sin(barbAngle);
     ctx.beginPath();
     ctx.moveTo(pX, pY);
     ctx.lineTo(bX, bY);
     ctx.stroke();
-    pos -= 6.5 * scale;
+    pos -= 5.5 * scale;
     remSpeed -= 4;
   }
 
   // 3. Half barb / short feather (2 m/s)
   if (remSpeed >= 1.5) {
-    const barbPos = pos === staffLength ? staffLength - 6 * scale : pos;
+    const barbPos = pos === staffLength ? staffLength - 5 * scale : pos;
     const pX = cx + barbPos * Math.cos(angleRad);
     const pY = cy + barbPos * Math.sin(angleRad);
-    const bX = pX + 8 * scale * Math.cos(barbAngle);
-    const bY = pY + 8 * scale * Math.sin(barbAngle);
+    const bX = pX + 6.5 * scale * Math.cos(barbAngle);
+    const bY = pY + 6.5 * scale * Math.sin(barbAngle);
     ctx.beginPath();
     ctx.moveTo(pX, pY);
     ctx.lineTo(bX, bY);

@@ -177,7 +177,20 @@ export function syncSliderObsFiles(tl, allFiltered = null, targetFile = null) {
     ? allFiltered
     : filterObsFilesByStep(tl.rawObsFiles || [], tl.currentStepLength, tl.isUpperAirMode);
   const activeFile = targetFile || tl.obsFiles?.[tl.currentObsIdx] || "";
-  const sliderList = filterObsFilesByRangeWindow(filtered, tl.obsRangeHours ?? 6, activeFile);
+  let rangeHours = tl.obsRangeHours ?? 6;
+  let sliderList = filterObsFilesByRangeWindow(filtered, rangeHours, activeFile);
+  // For coarse-cadence observations (e.g. 12h upper-air soundings), the default 6h window
+  // contains only 1 scan, making the scrubber unusable. Auto-widen to 24h or All when the
+  // user hasn't manually pinned a narrower window.
+  if (!tl._userSelectedObsRange && rangeHours > 0 && sliderList.length <= 1 && filtered.length > 1) {
+    const stepHrs = Number(tl.currentStepLength) || (tl.isUpperAirMode ? 12 : 3);
+    const nextRange = (tl.isUpperAirMode || stepHrs >= 12) ? 0 : 24;
+    const widened = filterObsFilesByRangeWindow(filtered, nextRange, activeFile);
+    if (widened.length > sliderList.length) {
+      tl.obsRangeHours = nextRange;
+      sliderList = widened;
+    }
+  }
   tl.sliderObsFiles = sliderList;
   const idx = activeFile ? sliderList.indexOf(activeFile) : -1;
   tl.currentSliderObsIdx = idx !== -1 ? idx : Math.max(0, sliderList.length - 1);

@@ -153,7 +153,24 @@ export function renderStationWeatherPlots(map, geojson, visible = true, config =
   if (map.__basemapScheme && !config?.__themeId) {
     state.config.__themeId = map.__basemapScheme;
   }
-  const mergedConfig = { ...state.config, ...(config || {}), layerId: id };
+  const idLower = String(id).toLowerCase();
+  const isUpper =
+    Boolean(config?.isUpperAir) ||
+    String(config?.model || "").toUpperCase() === "UPPER_AIR" ||
+    idLower.startsWith("upperair-") ||
+    idLower.includes("sounding") ||
+    idLower === "station-upper";
+  const prevLayerEntry = state.stationLayers?.get(id);
+  const baseCfg = prevLayerEntry?.config || {
+    __themeId: map.__basemapScheme || state.config?.__themeId || "dark",
+  };
+  const mergedConfig = {
+    ...baseCfg,
+    ...(config || {}),
+    __themeId: config?.__themeId || map.__basemapScheme || baseCfg.__themeId || "dark",
+    layerId: id,
+    ...(isUpper ? { showVisibility: false } : {}),
+  };
   if (!state.stationLayers || state.stationLayers.size <= 1) {
     if (config) {
       state.config = mergedConfig;
@@ -163,9 +180,7 @@ export function renderStationWeatherPlots(map, geojson, visible = true, config =
   if (id !== "default" && state.stationLayers.has("default")) {
     state.stationLayers.delete("default");
   }
-  const idLower = String(id).toLowerCase();
   const activeLayers = map?._micapsWindow?.activeGroup?.layers;
-  const isUpper = idLower.startsWith("upperair-") || idLower.includes("sounding") || idLower === "station-upper";
   if (isUpper) {
     for (const existingId of Array.from(state.stationLayers.keys())) {
       const eLower = String(existingId).toLowerCase();
@@ -298,7 +313,7 @@ export function drawStationCanvas(map) {
   }
 
   const curZoom = typeof map.getZoom === "function" ? map.getZoom() : 5;
-  const scale = curZoom < 4.5 ? 0.85 : (curZoom < 6.5 ? 1.0 : 1.15);
+  const scale = curZoom < 4.5 ? 0.96 : (curZoom < 6.5 ? 1.05 : 1.18);
   state.currentScale = scale;
   const hasProject = typeof map.project === "function";
 
@@ -306,7 +321,14 @@ export function drawStationCanvas(map) {
   const activeBins = new Map();
 
   for (const layerEntry of layersToDraw) {
-    const lCfg = { ...(state.config || {}), ...(layerEntry.config || {}) };
+    const lCfg = layerEntry.config
+      ? { __themeId: map.__basemapScheme || state.config?.__themeId || "dark", ...layerEntry.config }
+      : { ...(state.config || {}) };
+    const rawPlotScale = Number(lCfg.plotScale);
+    const userPlotScale = Number.isFinite(rawPlotScale) && rawPlotScale > 0
+      ? Math.max(0.6, Math.min(2.0, rawPlotScale))
+      : 1.0;
+    const effectiveScale = scale * userPlotScale;
     const isSoftStale = lCfg.status === "soft-stale" || lCfg.isSoftStale;
     const isHardStale = lCfg.status === "hard-stale" || lCfg.isHardStale;
     const idLower = String(layerEntry.id || "").toLowerCase();
@@ -621,14 +643,14 @@ export function drawStationCanvas(map) {
 
     for (let i = 0; i < selectedStations.length; i++) {
       const s = selectedStations[i];
-      renderStationPlotToCanvas(ctx, s.feature.properties || {}, s.pt.x, s.pt.y, lCfg, scale, s.allowedFields);
+      renderStationPlotToCanvas(ctx, s.feature.properties || {}, s.pt.x, s.pt.y, lCfg, effectiveScale, s.allowedFields);
 
       // Diagonal hatch overlay for hard-stale (§2.4)
       if (isHardStale) {
         ctx.save();
         ctx.strokeStyle = "rgba(248, 81, 73, 0.45)";
         ctx.lineWidth = 1.5;
-        const bSize = 20 * scale;
+        const bSize = 20 * effectiveScale;
         ctx.beginPath();
         for (let offset = -bSize; offset <= bSize; offset += 6) {
           ctx.moveTo(s.pt.x + offset - 8, s.pt.y - bSize);
