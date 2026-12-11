@@ -1,0 +1,35 @@
+<div class="lpg-wrap">
+  <p class="lpg-intro">
+    Load a <code>lon/lat/val</code> list or a 2D grid from local <code>data/</code> files or your own local HTTP server.
+  </p>
+
+  <div class="lpg-section">
+    <div class="lpg-label">Built-in Local Data (<code>data/</code>)</div>
+    <div class="lpg-btn-row">
+      <button type="button" id="btn-load-points" class="lpg-btn primary">📍 Sample Points</button>
+      <button type="button" id="btn-load-grid" class="lpg-btn">🗺️ Sample Grid</button>
+    </div>
+    <label class="lpg-check">
+      <input type="checkbox" id="chk-idw" />
+      <span>Also interpolate points to IDW contours</span>
+    </label>
+  </div>
+
+  <div class="lpg-section">
+    <div class="lpg-label">Local / Internet Server URL (via Proxy)</div>
+    <input
+      type="text"
+      id="inp-url"
+      class="lpg-input"
+      value="http://127.0.0.1:5000/api/points"
+      placeholder="http://127.0.0.1:5000/api/points or /api/grid"
+    />
+    <div class="lpg-btn-row">
+      <button type="button" id="btn-fetch-url" class="lpg-btn primary">🌐 Fetch & Render</button>
+      <button type="button" id="btn-clear" class="lpg-btn danger">✕ Clear</button>
+    </div>
+  </div>
+
+  <div id="lpg-status" class="lpg-status">Ready.</div>
+  <div id="lpg-table" class="lpg-table"></div>
+</div>

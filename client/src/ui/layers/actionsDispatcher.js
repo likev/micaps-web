@@ -18,6 +18,7 @@ import { removeLineHeightLayer, removeHovmollerLayer } from "../../layers/linepr
 import { removeEventLayer } from "../../layers/eventLayer.js";
 import { removeProfilerLayer } from "../../layers/profilerLayer.js";
 import { removeImageLayer } from "../../layers/imageLayer.js";
+import { isCustomPluginLayerType, removePluginLayer } from "../../plugins/pluginLayerAdapter.js";
 
 export function handleRemoveAction(map, layerId, layer, win) {
   if ((layer.type === "contour" || layer.type === "wind") && layer.element) {
@@ -112,6 +113,11 @@ export function handleRemoveAction(map, layerId, layer, win) {
     }
   } else if (layer.type === "image") {
     removeImageLayer(map, win, layerId || layer?.id);
+    if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
+      win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
+    }
+  } else if (isCustomPluginLayerType(layer.type)) {
+    removePluginLayer(map, layer, win);
     if (win?.activeGroup?.isOverlay && Array.isArray(win.activeGroup.layers)) {
       win.activeGroup.layers = win.activeGroup.layers.filter((l) => l && l.id !== layerId && l.id !== layer?.id);
     }

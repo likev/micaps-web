@@ -28,6 +28,7 @@
     onLoadData = null,
     onOpenConfig = null,
     onOpenCommandPalette = null,
+    onOpenPlugins = null,
     onChangeLayout = null,
     onSelectAutoAlloc = null,
     onHistoryChange = null,
@@ -541,7 +542,7 @@
 
 <header id="navbar" class="navbar">
   <div class="nav-brand">
-    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.12.12)">MICAPS-Web</a>
+    <a href="https://github.com/likev/micaps-web" target="_blank" rel="noopener noreferrer" class="brand-link" title="MICAPS-Web on GitHub (client v1.13.0)">MICAPS-Web</a>
     <span class="brand-badge">PRO</span>
   </div>
 
@@ -888,6 +889,21 @@
             <span class="menu-item-icon">🔍</span>
             <span class="menu-item-label">{t("nav.menu.commandPalette")}</span>
             <span class="menu-shortcut">Ctrl+K</span>
+          </button>
+
+          <button
+            type="button"
+            id="menu-item-plugins"
+            class="nav-menu-item"
+            role="menuitem"
+            title={currentLocale === "zh" ? "管理 server/plugins/ 插件" : "Manage plugins in server/plugins/"}
+            onclick={() => {
+              isMenuOpen = false;
+              if (onOpenPlugins) onOpenPlugins();
+            }}
+          >
+            <span class="menu-item-icon">🧩</span>
+            <span class="menu-item-label">{currentLocale === "zh" ? "插件管理" : "Plugins"}</span>
           </button>
 
           <div class="menu-divider" role="separator"></div>

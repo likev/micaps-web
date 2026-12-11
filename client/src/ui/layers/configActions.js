@@ -255,6 +255,11 @@ export function handleConfigAction(map, layerId, value, layer, winObj) {
           setImageLayerOpacity(map, layerId, value.opacity);
         });
       }
+      if (layer.type === "plugin-geojson" || layer.type === "plugin-image" || layer.type === "plugin-tile") {
+        import("../../plugins/pluginLayerAdapter.js").then(({ setPluginLayerOpacity }) => {
+          setPluginLayerOpacity(map, layer, value.opacity);
+        });
+      }
     }
     if (
       value.lineWidth !== undefined ||

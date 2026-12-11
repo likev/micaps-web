@@ -501,6 +501,10 @@ export function handleVisibilityAction(map, layerId, value, layer, winObj) {
     import("../../layers/imageLayer.js").then(({ setImageLayerVisibility }) => {
       setImageLayerVisibility(map, layer.id, isVisible);
     });
+  } else if (layer.type === "plugin-geojson" || layer.type === "plugin-image" || layer.type === "plugin-tile") {
+    import("../../plugins/pluginLayerAdapter.js").then(({ setPluginLayerVisibility }) => {
+      setPluginLayerVisibility(map, layer, isVisible);
+    });
   }
 
   // Synchronize legend lifecycle on layer visibility change (contour/wind only)

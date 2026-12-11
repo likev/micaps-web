@@ -12,6 +12,10 @@
   import ConfigEditor from "./components/ConfigEditor.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import PluginPanelHost from "./components/PluginPanelHost.svelte";
+  import PluginManagerModal from "./components/PluginManagerModal.svelte";
+  import { pluginState } from "./plugins/pluginRegistry.svelte.js";
+  import { initPlugins, emitPluginTimeChange } from "./plugins/pluginHost.js";
 
   import { ui, showToast, showTooltip, hideTooltip } from "./lib/stores/ui.svelte.js";
   import { app } from "./lib/stores/app.svelte.js";
@@ -115,6 +119,8 @@
   let visibleWindows = $derived(getVisibleWindows(activeTab));
 
   let presetGroups = $state(PRESET_GROUPS);
+  let showPluginsModal = $state(false);
+  let mergedPresetGroups = $derived([...(presetGroups || []), ...(pluginState.pluginPresets || [])]);
 
   // Station canvas hover is implemented in plain JS and uses this small
   // bridge so it can update the Svelte tooltip without the retired DOM
@@ -239,9 +245,18 @@
     } catch (e) {
       console.error("[App] loadPresetGroups error:", e);
     }
+    initPlugins({
+      getActiveWindow: () => activeWin,
+      getWindowById,
+      getMapInstance,
+      getTimeline: (winId) => (winId ? timelinesByWindow[winId] : null),
+      syncLayers: syncLayersState,
+      syncLegend: syncLegendState,
+      showToast,
+    }).catch((err) => console.warn("[App] initPlugins warning:", err));
     if (typeof window !== "undefined") {
       window.__loadPresetById = async (id, level = null) => {
-        const p = (presetGroups || []).find((g) => g.id === id);
+        const p = (mergedPresetGroups || []).find((g) => g.id === id);
         if (!p) throw new Error("Preset not found: " + id);
         await handleLoadData(p, level);
       };
@@ -1349,7 +1364,7 @@
     const effectiveLevel = overrideLevel || win.level || groupCopy.defaultLevel || 500;
     const isSpecialProfile = shouldHideTimelineForGroup(groupCopy);
 
-    if (win.isObservation) {
+    if (win.isObservation && !groupCopy.isPlugin) {
       if (!isOverlayLoad) {
         // Clear stale obs state so loadPresetGroup per-layer sync lands on latest
         // (single source of truth, per-layer path, bypassCache). Do NOT pre-sync
@@ -1390,7 +1405,7 @@
         tl.currentStepLength = coercedStep;
         tl.isUpperAirMode = isUpperLoad;
       }
-    } else if (!isSpecialProfile && !isOverlayLoad) {
+    } else if (!isSpecialProfile && !isOverlayLoad && !groupCopy.isPlugin) {
       const pLayer = groupCopy.layers?.find((l) => l.type === "contour" || l.type === "wind");
       const targetLevel = groupCopy.hasLevel === false ? null : (win.level || 500);
       const cycles = await resolveForecastCycles(pLayer?.model || "ECMWF_HR", pLayer?.element || "TMP", targetLevel, true);
@@ -1530,6 +1545,7 @@
 
   async function handleTimeChange(payload) {
     if (!payload) return;
+    emitPluginTimeChange(payload);
 
     if (activeTab?.layout !== "1x1" && activeTab?.autoAllocation === "step" && !payload.isObs) {
       const sweepGen = beginSharedSweep(activeTab);
@@ -2898,7 +2914,7 @@
 
 <div id="app" class="app-container">
   <NavBar
-    {presetGroups}
+    presetGroups={mergedPresetGroups}
     presetId={activeWin?.activeGroup?.id || ""}
     activeGroup={activeWin?.activeGroup || null}
     activeWin={activeWin}
@@ -2911,6 +2927,7 @@
     onModelSelect={handleModelSelect}
     onOpenConfig={handleToggleConfig}
     onOpenCommandPalette={() => { ui.commandPaletteOpen = true; }}
+    onOpenPlugins={() => { showPluginsModal = true; }}
     onChangeLayout={handleChangeLayout}
     onSelectAutoAlloc={handleSelectAutoAlloc}
     onHistoryChange={handleHistoryChange}
@@ -2970,8 +2987,10 @@
     <Tooltip />
     <Toast />
     <ConfigEditor onConfigSaved={handleConfigSaved} />
+    <PluginPanelHost />
+    <PluginManagerModal bind:open={showPluginsModal} />
     <CommandPalette
-      {presetGroups}
+      presetGroups={mergedPresetGroups}
       activeMap={activeWin ? getMapInstance(activeWin.id) : null}
       onSelectPreset={(p) => handlePresetSelect(p)}
       onSelectLayout={(layout) => handleChangeLayout(layout)}

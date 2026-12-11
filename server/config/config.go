@@ -28,9 +28,12 @@ type Config struct {
 	THCacheDir      string `json:"th_cache_dir"`
 	THCacheMB       int64  `json:"th_cache_mb"`
 	THCacheTTL      string `json:"th_cache_ttl"`
-	PrefetchWorkers int    `json:"prefetch_workers"`
-	PrefetchQueue   int    `json:"prefetch_queue"`
-	UsersDir        string `json:"users_dir"`
+	PrefetchWorkers  int    `json:"prefetch_workers"`
+	PrefetchQueue    int    `json:"prefetch_queue"`
+	UsersDir         string `json:"users_dir"`
+	PluginsDir       string `json:"plugins_dir"`
+	PluginProxyMode  string `json:"plugin_proxy_mode"`
+	PluginAllowLocal bool   `json:"plugin_allow_local"`
 }
 
 type xmlAddEntry struct {
@@ -279,9 +282,12 @@ func LoadConfig() *Config {
 		THCacheDir:      getEnv("TH_CACHE_DIR", "./th-cache"),
 		THCacheMB:       int64(getEnvInt("TH_CACHE_MB", 2000)),
 		THCacheTTL:      getEnv("TH_CACHE_TTL", "6h"),
-		PrefetchWorkers: getEnvInt("PREFETCH_WORKERS", 3),
-		PrefetchQueue:   getEnvInt("PREFETCH_QUEUE", 64),
-		UsersDir:        getEnv("USERS_DIR", "./users"),
+		PrefetchWorkers:  getEnvInt("PREFETCH_WORKERS", 3),
+		PrefetchQueue:    getEnvInt("PREFETCH_QUEUE", 64),
+		UsersDir:         getEnv("USERS_DIR", "./users"),
+		PluginsDir:       getEnv("PLUGINS_DIR", ""),
+		PluginProxyMode:  getEnv("PLUGIN_PROXY_MODE", "allowlist"),
+		PluginAllowLocal: getEnvBool("PLUGIN_ALLOW_LOCAL", true),
 	}
 
 	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
@@ -298,6 +304,9 @@ func LoadConfig() *Config {
 	prefetchWorkersFlag := fs.Int("prefetch-workers", cfg.PrefetchWorkers, "Prefetch worker pool size (default: 3, 0 disables prefetch endpoint)")
 	prefetchQueueFlag := fs.Int("prefetch-queue", cfg.PrefetchQueue, "Prefetch worker bounded queue size (default: 64)")
 	usersDirFlag := fs.String("users-dir", cfg.UsersDir, "Path to per-user configuration directory (default: ./users)")
+	pluginsDirFlag := fs.String("plugins-dir", cfg.PluginsDir, "Path to user plugins directory (default: ./plugins or ./server/plugins)")
+	pluginProxyFlag := fs.String("plugin-proxy", cfg.PluginProxyMode, "Plugin HTTP proxy mode: allowlist (default), open, or disabled")
+	pluginAllowLocalFlag := fs.Bool("plugin-allow-local", cfg.PluginAllowLocal, "Allow plugin proxy requests to loopback/LAN targets declared in plugin.json (default: true)")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -334,6 +343,12 @@ func LoadConfig() *Config {
 	cfg.PrefetchWorkers = *prefetchWorkersFlag
 	cfg.PrefetchQueue = *prefetchQueueFlag
 	cfg.UsersDir = *usersDirFlag
+	cfg.PluginsDir = *pluginsDirFlag
+	cfg.PluginProxyMode = strings.ToLower(strings.TrimSpace(*pluginProxyFlag))
+	if cfg.PluginProxyMode == "" {
+		cfg.PluginProxyMode = "allowlist"
+	}
+	cfg.PluginAllowLocal = *pluginAllowLocalFlag
 
 	// Validate HTTP port
 	portNum, err := strconv.Atoi(cfg.HTTPPort)

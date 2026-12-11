@@ -89,6 +89,7 @@ func main() {
 	imageH := &handler.ImageHandler{Client: cqlClient, Cache: fc, MockMode: cfg.MockMode, Source: blobSource}
 	prefetchH := handler.NewPrefetchHandler(blobSource, fc, cfg.MockMode, cfg.PrefetchWorkers, cfg.PrefetchQueue)
 	defer prefetchH.Close()
+	pluginH := handler.NewPluginHandler(cfg)
 	staticH := &handler.StaticHandler{Cfg: cfg, FileCache: fc, PrefetchHandler: prefetchH}
 
 	mux := http.NewServeMux()
@@ -116,6 +117,11 @@ func main() {
 	mux.HandleFunc("/api/data/windprofiler", profilerH.Handler)
 	mux.HandleFunc("/api/data/image", imageH.Handler)
 	mux.HandleFunc("/api/prefetch", prefetchH.Handler)
+	// User plugin subsystem routes (server/plugins/)
+	mux.HandleFunc("/api/plugins", pluginH.ListHandler)
+	mux.HandleFunc("/api/plugins/reload", pluginH.ReloadHandler)
+	mux.HandleFunc("/api/plugins/", pluginH.PluginAPIHandler)
+	mux.HandleFunc("/plugins/", pluginH.StaticHandler)
 
 	// Map and PMTiles route (serves configured PMTiles file, defaulting to map-china.pmtiles)
 	mux.HandleFunc("/map-china.pmtiles", staticH.PMTilesHandler)

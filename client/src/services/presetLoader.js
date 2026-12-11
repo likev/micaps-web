@@ -24,6 +24,8 @@ import { loadPresetGroups, PRESET_GROUPS } from "../config/presets.js";
 import { resolveLayerTime, parseTimestamp, getReferenceNowMs } from "../utils/timeResolver.js";
 import { fetchTree, fetchStationObservations } from "../api/catalogApi.js";
 import { clearDataCache } from "../api/apiClient.js";
+import { isCustomPluginLayerType, removePluginLayer } from "../plugins/pluginLayerAdapter.js";
+import { executePluginPreset } from "../plugins/pluginHost.js";
 import { analyzeAndRenderSoundingElementContour } from "../layers/soundingAnalysis.js";
 import { triggerRasterOverlay } from "../ui/layerActions.js";
 import { updateLegend } from "../ui/legend.js";
@@ -64,6 +66,14 @@ export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility 
     removeGridWindBarbs(map);
     removeStationLayer(map);
     removeRasterLayer(map);
+    if (win) {
+      const existingWinLayers = getLayersForWindow(win) || [];
+      for (const l of existingWinLayers) {
+        if (l && isCustomPluginLayerType(l.type)) {
+          removePluginLayer(map, l, win);
+        }
+      }
+    }
     // preservePreset: win.activeGroup IS the incoming `group` by reference in
     // loadPresetGroup — detaching profile layers here would wipe the pending
     // preset before iteration (tlogp/timeheight/lineheight/hovmoller would
@@ -270,7 +280,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
 
   const winTitle = `W${(win?.winIdx ?? 0) + 1}: ${group.name}`;
   if (!isTimeStep && !group.isObservation && win) {
-    if (!isOverlayAdd) {
+    if (!isOverlayAdd && !group.isPlugin) {
       const pLayer = group.layers.find((l) => l.type === "contour" || l.type === "wind" || l.type === "timeheight" || l.type === "lineheight" || l.type === "hovmoller");
       // Fresh Loads bypass the 5-min cycle cache so a new model run appears
       // immediately; without this the loader could overwrite handleLoadData's
@@ -994,6 +1004,14 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           return;
         }
         await loadImageLayer(map, layer, win);
+      } else if (layer.type === "plugin") {
+        await executePluginPreset(group.isPlugin ? group : layer.presetId, {
+          winId: win?.id || null,
+          period: curPeriod,
+          level: targetLevel,
+          obsTime: win?.obsTime || null,
+          isTimeStep,
+        });
       }
     })
   );

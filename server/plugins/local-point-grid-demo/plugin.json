@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 1,
+  "id": "local-point-grid-demo",
+  "name": "Local Points & Grid Template",
+  "name_zh": "本地散点与格点模板",
+  "version": "1.0.0",
+  "description": "Starter JS/HTML/CSS plugin loading lon/lat/val point lists or 2D grids from server/plugins/<id>/data/ or a local HTTP server via proxy.",
+  "description_zh": "示例 JS/HTML/CSS 插件：支持从本地 data/ 文件或本地 HTTP 服务加载经纬度数值散点列表或二维格点场。",
+  "author": "MICAPS-Web",
+  "icon": "📍",
+  "runtime": "module",
+  "entry": "index.js",
+  "panel": {
+    "html": "panel.html",
+    "css": "style.css",
+    "title": "Local Points & Grid Loader",
+    "title_zh": "本地散点 / 格点加载器",
+    "dock": "floating",
+    "defaultOpen": false,
+    "width": 350,
+    "height": 440
+  },
+  "enabledByDefault": true,
+  "permissions": {
+    "localFiles": true,
+    "network": [
+      "http://127.0.0.1:5000/*",
+      "http://localhost:5000/*"
+    ]
+  }
+}

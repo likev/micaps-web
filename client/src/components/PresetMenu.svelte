@@ -116,6 +116,7 @@
     "NWP Time-Distance Profile": "🗺️",
     "Multi-Time Recipes": "⏱️",
     "Derived Diagnostics": "⚡",
+    "Plugins": "🧩",
     "强对流与短临 (Severe Convective & Nowcasting)": "⚡",
     "智能网格预报 (National Gridded Guidance)": "🌐",
     "高密地面与海洋观测 (High-Density Observations)": "📡",

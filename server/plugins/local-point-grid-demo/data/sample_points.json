@@ -1,0 +1,22 @@
+{
+  "name": "East China Sample Temperatures",
+  "element": "TMP",
+  "unit": "°C",
+  "points": [
+    { "name": "Beijing", "lon": 116.40, "lat": 39.90, "val": 12.4 },
+    { "name": "Tianjin", "lon": 117.20, "lat": 39.13, "val": 13.1 },
+    { "name": "Shijiazhuang", "lon": 114.51, "lat": 38.04, "val": 14.2 },
+    { "name": "Jinan", "lon": 117.00, "lat": 36.65, "val": 16.5 },
+    { "name": "Qingdao", "lon": 120.38, "lat": 36.07, "val": 14.8 },
+    { "name": "Zhengzhou", "lon": 113.62, "lat": 34.75, "val": 18.3 },
+    { "name": "Xi'an", "lon": 108.94, "lat": 34.34, "val": 17.6 },
+    { "name": "Nanjing", "lon": 118.80, "lat": 32.06, "val": 20.1 },
+    { "name": "Shanghai", "lon": 121.47, "lat": 31.23, "val": 19.4 },
+    { "name": "Wuhan", "lon": 114.30, "lat": 30.59, "val": 21.8 },
+    { "name": "Hangzhou", "lon": 120.15, "lat": 30.27, "val": 20.9 },
+    { "name": "Chengdu", "lon": 104.06, "lat": 30.67, "val": 19.2 },
+    { "name": "Changsha", "lon": 112.94, "lat": 28.23, "val": 23.4 },
+    { "name": "Fuzhou", "lon": 119.30, "lat": 26.08, "val": 24.7 },
+    { "name": "Guangzhou", "lon": 113.26, "lat": 23.13, "val": 27.2 }
+  ]
+}

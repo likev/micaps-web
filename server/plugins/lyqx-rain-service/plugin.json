@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 1,
+  "id": "lyqx-rain-service",
+  "name": "Luoyang Rain / Wind / Temp Service",
+  "name_zh": "洛阳区域站实况查询 (雨/风/温/雪/能见度)",
+  "version": "1.0.0",
+  "description": "Query Luoyang / Henan AWS observations (rainfall, 1h intensity, gust/max wind, max/min temperature, min visibility, snow & snow depth) from 一体化 1.0/2.0 APIs, render on map, and generate service reports.",
+  "description_zh": "对接一体化 1.0/2.0 区域站接口，支持累计雨量、小时雨强、极大/最大风速、最高/最低气温、最小能见度、降雪及雪深查询，并在地图落点/等值线渲染与生成服务简报。",
+  "author": "MICAPS-Web",
+  "icon": "🌧️",
+  "runtime": "module",
+  "entry": "index.js",
+  "panel": {
+    "html": "panel.html",
+    "css": "style.css",
+    "title": "Luoyang AWS Query",
+    "title_zh": "洛阳区域站实况查询",
+    "dock": "floating",
+    "defaultOpen": false,
+    "width": 430,
+    "height": 620
+  },
+  "enabledByDefault": true,
+  "permissions": {
+    "localFiles": false,
+    "network": [
+      "http://172.18.152.105:10003/*",
+      "http://172.18.152.108:10005/*"
+    ]
+  },
+  "settings": {
+    "apiV2021Base": {
+      "type": "string",
+      "label": "一体化 1.0 Base URL",
+      "default": "http://172.18.152.105:10003"
+    },
+    "apiV2025Base": {
+      "type": "string",
+      "label": "一体化 2.0 Base URL",
+      "default": "http://172.18.152.108:10005"
+    }
+  }
+}

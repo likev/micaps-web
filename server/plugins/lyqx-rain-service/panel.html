@@ -1,0 +1,110 @@
+<div class="lyqx-wrap">
+  <div class="lyqx-controls">
+    <div class="lyqx-row">
+      <label class="lyqx-field">
+        <span>接口版本</span>
+        <select id="lyqx-api" class="lyqx-select">
+          <option value="v2021">一体化 1.0 (v2021)</option>
+          <option value="v2025">一体化 2.0 (v2025)</option>
+        </select>
+      </label>
+      <label class="lyqx-field">
+        <span>要素类型</span>
+        <select id="lyqx-type" class="lyqx-select">
+          <option value="rainsum">🌧 累计雨量 (mm)</option>
+          <option value="rain1max">⛈ 1小时雨强 (mm/h)</option>
+          <option value="windexmax">💨 极大风速 (m/s)</option>
+          <option value="windmax">🌬 最大风速 (m/s)</option>
+          <option value="tempmax">🌡 最高气温 (℃)</option>
+          <option value="tempmin">❄ 最低气温 (℃)</option>
+          <option value="vismin">🌫 最小能见度 (m)</option>
+          <option value="snowsum">🌨 累计降雪 (cm)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="lyqx-row">
+      <label class="lyqx-field">
+        <span>区域范围</span>
+        <select id="lyqx-scope" class="lyqx-select">
+          <option value="洛阳市">洛阳市 (含县区简报)</option>
+          <option value="">河南省全省站点</option>
+        </select>
+      </label>
+      <label class="lyqx-field">
+        <span>附加雪深</span>
+        <select id="lyqx-snow" class="lyqx-select">
+          <option value="none">无雪深</option>
+          <option value="current">当前时刻雪深</option>
+          <option value="5">05时雪深</option>
+          <option value="6">06时雪深</option>
+          <option value="8">08时雪深</option>
+          <option value="14">14时雪深</option>
+          <option value="20">20时雪深</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="lyqx-row">
+      <label class="lyqx-field">
+        <span>起始时间</span>
+        <input type="text" id="lyqx-begin" class="lyqx-input" placeholder="YYYY-MM-DD HH:mm" />
+      </label>
+      <label class="lyqx-field">
+        <span>结束时间</span>
+        <input type="text" id="lyqx-end" class="lyqx-input" placeholder="YYYY-MM-DD HH:mm" />
+      </label>
+    </div>
+
+    <div class="lyqx-quick-bar">
+      <button type="button" class="lyqx-chip" data-hours="1">近1h</button>
+      <button type="button" class="lyqx-chip" data-hours="3">近3h</button>
+      <button type="button" class="lyqx-chip" data-hours="6">近6h</button>
+      <button type="button" class="lyqx-chip" data-hours="12">近12h</button>
+      <button type="button" class="lyqx-chip" data-hours="24">近24h</button>
+      <button type="button" class="lyqx-chip" data-hours="08-08">08-08时</button>
+    </div>
+
+    <div class="lyqx-options-row">
+      <label class="lyqx-check">
+        <input type="checkbox" id="lyqx-idw" />
+        <span>IDW 等值线填色</span>
+      </label>
+      <label class="lyqx-check">
+        <input type="checkbox" id="lyqx-nonzero" />
+        <span>地图仅显示 &gt;0 站点</span>
+      </label>
+    </div>
+
+    <div class="lyqx-btn-row">
+      <button type="button" id="lyqx-query" class="lyqx-btn primary">🔍 查询并落图</button>
+      <button type="button" id="lyqx-fly" class="lyqx-btn" title="定位至洛阳">📍 定位洛阳</button>
+      <button type="button" id="lyqx-clear" class="lyqx-btn danger" title="清除插件图层">✕</button>
+    </div>
+  </div>
+
+  <div id="lyqx-status" class="lyqx-status">就绪 — 选择时间段和要素后点击“查询并落图”。</div>
+
+  <div class="lyqx-tabs">
+    <button type="button" class="lyqx-tab active" data-tab="report">服务简报</button>
+    <button type="button" class="lyqx-tab" data-tab="counties">县区统计</button>
+    <button type="button" class="lyqx-tab" data-tab="stations">站点排行</button>
+  </div>
+
+  <div class="lyqx-tab-pane active" data-pane="report">
+    <div class="lyqx-report-head">
+      <strong id="lyqx-report-title">—</strong>
+      <button type="button" id="lyqx-copy" class="lyqx-mini-btn">📋 复制</button>
+    </div>
+    <div id="lyqx-report-body" class="lyqx-report-body">暂无查询结果。</div>
+    <div id="lyqx-rainstorm-body" class="lyqx-rainstorm-body"></div>
+  </div>
+
+  <div class="lyqx-tab-pane" data-pane="counties">
+    <div id="lyqx-county-table" class="lyqx-table-wrap">暂无统计数据。</div>
+  </div>
+
+  <div class="lyqx-tab-pane" data-pane="stations">
+    <div id="lyqx-station-list" class="lyqx-station-list">暂无站点数据。</div>
+  </div>
+</div>
