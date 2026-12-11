@@ -56,7 +56,26 @@ export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility 
           config: { ...(l.config || {}) },
           color: l.color,
           colormap: l.colormap,
+          opacity: l.opacity,
         }));
+        if (!resetVisibility && !win.derivedContourSnapshots) {
+          const prevDerived = prev.filter(
+            (l) => l && l.type === "contour" && (l.derivedFrom || l.model === "UPPER_AIR" || l.model === "SURFACE")
+          );
+          if (prevDerived.length > 0) {
+            win.derivedContourSnapshots = prevDerived.map((l) => ({
+              id: l.id,
+              type: l.type,
+              model: l.model,
+              element: l.element,
+              derivedFrom: l.derivedFrom,
+              visible: l.visible !== false,
+              config: { ...(l.config || {}) },
+              color: l.color,
+              colormap: l.colormap,
+            }));
+          }
+        }
       }
     } catch { /* snapshot is best-effort */ }
   }
@@ -149,6 +168,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   const isLevelChange = Boolean(options?.isLevelChange);
   const strictPeriod = Boolean(options?.strictPeriod);
   const preserveStep = Boolean(options?.preserveStep);
+  const preserveVisibility = Boolean(options?.preserveVisibility);
   const isReload = Boolean(options?.isReload);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
@@ -186,8 +206,13 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     map._micapsWindow = win;
   }
   if (!isTimeStep && !isOverlayAdd) {
-    // resetVisibility=true: fresh reload → previously-hidden layers come back visible
-    clearAllWeatherLayersFromMap(map, win, { resetVisibility: true });
+    if (preserveVisibility) {
+      // Silent auto-refresh: preserve operator visibility & layer customizations
+      clearAllWeatherLayersFromMap(map, win, { resetVisibility: false });
+    } else {
+      // resetVisibility=true: fresh reload → previously-hidden layers come back visible
+      clearAllWeatherLayersFromMap(map, win, { resetVisibility: true });
+    }
   }
 
   const layersToLoad = (isOverlayAdd && Array.isArray(options?.overlayLayers) && options.overlayLayers.length > 0)
@@ -586,15 +611,20 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           const render = layer.render || {};
           const stations = await fetchStationObservations(obsPath, targetFile);
 
+          const snapSfc = win?.layerSnapshots?.find((s) => s.id === targetId);
+          const sfcVisible = existingDerived
+            ? (existingDerived.visible !== false)
+            : (snapSfc ? snapSfc.visible !== false : (layer.visible !== false));
           const cfg = {
             ...render,
+            ...(snapSfc?.config || {}),
             id: targetId,
             layerId: targetId,
             groupId: layer.groupId || layer._sourceGroupId || group.id,
             name: layer.name,
             path: obsPath,
-            visible: layer.visible !== false,
-            colormap: resolveColormap(group, render, null),
+            visible: sfcVisible,
+            colormap: snapSfc?.colormap || resolveColormap(group, render, null),
             file: targetFile,
             obsTime: targetFile,
           };
@@ -1045,6 +1075,12 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           existingImg.resolved = layer.resolved;
           return;
         }
+        const snapImg = win?.layerSnapshots?.find((s) => s.id === (layer.id || "image-dust"));
+        if (snapImg) {
+          layer.visible = snapImg.visible !== false;
+          if (typeof snapImg.opacity === "number") layer.opacity = snapImg.opacity;
+          else if (typeof snapImg.config?.opacity === "number") layer.opacity = snapImg.config.opacity;
+        }
         await loadImageLayer(map, layer, win);
       } else if (layer.type === "plugin") {
         await executePluginPreset(group.isPlugin ? group : layer.presetId, {
@@ -1085,6 +1121,9 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   // Clear here so a later unrelated preset cannot inherit stale visibility.
   if (win?.layerSnapshots) {
     win.layerSnapshots = null;
+  }
+  if (win?.derivedContourSnapshots) {
+    win.derivedContourSnapshots = null;
   }
   if (win && getActiveWindow() === win) {
     syncLayerControlForWindow(win);

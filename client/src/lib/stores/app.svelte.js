@@ -2,7 +2,21 @@
 import { createInitialAppState } from "./appCore.js";
 import { appState } from "../../store/appState.js";
 
-const rawApp = $state(createInitialAppState());
+const AUTO_REFRESH_STORAGE_KEY = "micaps-auto-refresh";
+
+function readPersistedAutoRefresh() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === "true";
+    }
+  } catch {}
+  return false;
+}
+
+const initialApp = createInitialAppState();
+initialApp.autoRefresh = readPersistedAutoRefresh();
+const rawApp = $state(initialApp);
+appState.set("autoRefresh", initialApp.autoRefresh);
 
 // Sync legacy appState -> reactive rawApp
 for (const key of Object.keys(rawApp)) {
@@ -24,6 +38,13 @@ export const app = new Proxy(rawApp, {
     target[prop] = value;
     if (typeof prop === "string") {
       appState.set(prop, value);
+      if (prop === "autoRefresh") {
+        try {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, value ? "true" : "false");
+          }
+        } catch {}
+      }
     }
     return true;
   },

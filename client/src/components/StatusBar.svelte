@@ -6,6 +6,7 @@
   import {
     getOrCreateTimeline,
     timelinesByWindow,
+    playback,
   } from "../lib/stores/timeline.svelte.js";
   import {
     formatLeadTime,
@@ -150,6 +151,35 @@
   function toggleLoadMode() {
     app.overlayMode = !app.overlayMode;
   }
+
+  function toggleAutoRefresh() {
+    app.autoRefresh = !app.autoRefresh;
+  }
+
+  let isZh = $derived(getGlobalLocale() === "zh");
+  let autoRefreshPaused = $derived(
+    Boolean(app.autoRefresh && (playback.isPlaying || app.isPlaying || app.historyMode))
+  );
+  let autoRefreshTitle = $derived.by(() => {
+    if (!app.autoRefresh) {
+      return isZh
+        ? "自动刷新 (1分钟)：关闭 — 点击开启，处于最新时次时自动静默更新"
+        : "Auto-Refresh (1m): OFF — click to enable silent updates when at latest scan";
+    }
+    if (app.historyMode) {
+      return isZh
+        ? "自动刷新 (1分钟)：历史模式已暂停"
+        : "Auto-Refresh (1m): Paused in History Mode";
+    }
+    if (playback.isPlaying || app.isPlaying) {
+      return isZh
+        ? "自动刷新 (1分钟)：播放中已暂停"
+        : "Auto-Refresh (1m): Paused during playback";
+    }
+    return isZh
+      ? "自动刷新 (1分钟)：开启 — 处于最新时次且有新数据时静默更新（保持步长与图层状态）"
+      : "Auto-Refresh (1m): ON — silently reloads when newer data arrives at latest scan (preserves step & layer state)";
+  });
 </script>
 
 <footer id="status-bar" class="status-bar statebar" aria-label="Status Bar">
@@ -259,6 +289,43 @@
         <span id="status-probe-values" class="probe-values">{cursorProbeState.metValues}</span>
       {/if}
     </div>
+
+    <!-- Auto-Refresh toggle (1m silent check when at latest scan; paused during playback / History Mode) -->
+    <button
+      id="btn-toggle-auto-refresh"
+      type="button"
+      class="btn-toggle-auto-refresh"
+      class:active={app.autoRefresh && !autoRefreshPaused}
+      class:paused={autoRefreshPaused}
+      class:hidden={ui.configOpen}
+      hidden={ui.configOpen}
+      role="switch"
+      aria-checked={app.autoRefresh}
+      aria-label="Toggle Auto-Refresh (1m)"
+      data-auto-refresh={app.autoRefresh ? (autoRefreshPaused ? "paused" : "on") : "off"}
+      title={autoRefreshTitle}
+      onclick={toggleAutoRefresh}
+    >
+      <span class="auto-refresh-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor">
+          <path d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
+          <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
+        </svg>
+      </span>
+      <span class="auto-refresh-label">{isZh ? "自动刷新" : "Auto"}</span>
+      <span class="toggle-switch-ui" class:on={app.autoRefresh && !autoRefreshPaused} class:paused={autoRefreshPaused} aria-hidden="true">
+        <span class="toggle-thumb"></span>
+      </span>
+      <span class="toggle-state-pill" class:active={app.autoRefresh && !autoRefreshPaused} class:paused={autoRefreshPaused}>
+        {#if !app.autoRefresh}
+          OFF
+        {:else if autoRefreshPaused}
+          {isZh ? "暂停" : "PAUSED"}
+        {:else}
+          1m
+        {/if}
+      </span>
+    </button>
   </div>
 
   <!-- Right section: load mode toggle + btn-toggle-layers with toggle switch UI -->
@@ -448,6 +515,68 @@
 
   .load-mode-label {
     font-weight: 600;
+  }
+
+  .btn-toggle-auto-refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    margin-left: 10px;
+    border-radius: 4px;
+    background: var(--bg-card, #21262d);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+    color: var(--text-primary, #e6edf3);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+
+  .btn-toggle-auto-refresh:hover {
+    background: var(--bg-hover, #30363d);
+    border-color: rgba(46, 160, 67, 0.45);
+  }
+
+  .btn-toggle-auto-refresh.active {
+    background: rgba(46, 160, 67, 0.16);
+    border-color: rgba(46, 160, 67, 0.55);
+    color: #56d364;
+  }
+
+  .btn-toggle-auto-refresh.paused {
+    background: rgba(210, 153, 34, 0.14);
+    border-color: rgba(210, 153, 34, 0.5);
+    color: #e3b341;
+  }
+
+  .btn-toggle-auto-refresh.hidden {
+    display: none !important;
+  }
+
+  .auto-refresh-icon {
+    display: inline-flex;
+    align-items: center;
+    color: inherit;
+  }
+
+  .auto-refresh-label {
+    font-weight: 600;
+  }
+
+  .toggle-switch-ui.paused {
+    background: #d29922;
+  }
+
+  .toggle-switch-ui.paused .toggle-thumb {
+    transform: translateX(10px);
+  }
+
+  .toggle-state-pill.paused {
+    background: rgba(210, 153, 34, 0.25);
+    color: #e3b341;
   }
 
   .btn-toggle-layers {

@@ -41,6 +41,7 @@ export function createInitialAppState() {
 
     lightingCompensation: false,
     overlayMode: false,
+    autoRefresh: false,
   };
 }
 

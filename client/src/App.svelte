@@ -34,6 +34,7 @@
   import { loadPresetGroups, PRESET_GROUPS, onConfigLoaded, CURRENT_CONFIG, autoSaveLayerConfig } from "./config/presets.js";
   import { isUpperAirStationLayer } from "./ui/layers/layerDefaults.js";
   import { loadPresetGroup, reloadConfiguration } from "./services/presetLoader.js";
+  import { AUTO_REFRESH_INTERVAL_MS, checkAndAutoRefreshWindow } from "./services/autoRefreshService.js";
   import { changeVerticalLevel } from "./services/levelController.js";
   import { handleLayerAction as serviceHandleLayerAction } from "./ui/layerActions.js";
   import { resolveForecastCycles, invalidateForecastCyclesCache, syncObservationTimeline } from "./utils/timelineSync.js";
@@ -208,13 +209,46 @@
     }
   }
 
+  async function runAutoRefreshTick() {
+    if (!app.autoRefresh || app.historyMode || playback.isPlaying || app.isPlaying) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    const targets = (activeTab?.layout && activeTab.layout !== "1x1" && (!activeTab.autoAllocation || activeTab.autoAllocation === "none"))
+      ? getVisibleWindows(activeTab).filter((w) => w && w.activeGroup)
+      : (activeWin && activeWin.activeGroup ? [activeWin] : []);
+    for (const win of targets) {
+      const tl = timelinesByWindow[win.id] || getOrCreateTimeline(win.id);
+      const res = await checkAndAutoRefreshWindow(win, {
+        enabled: Boolean(app.autoRefresh),
+        isPlaying: Boolean(playback.isPlaying || app.isPlaying),
+        historyMode: Boolean(app.historyMode),
+        timeline: tl,
+        onReload: async ({ win: targetWin }) => {
+          if (!targetWin?.activeGroup) return;
+          await handleLoadData(targetWin.activeGroup, targetWin.level, targetWin, {
+            isReload: true,
+            preserveStep: true,
+            preserveVisibility: true,
+            silent: true,
+          });
+        },
+      });
+      if (!res?.refreshed && !win.isObservation && win === activeWin) {
+        await refreshForecastTimeline(win, true);
+      }
+    }
+  }
+
   onMount(async () => {
     ensureInitialTab();
     initGlobalTheme();
     forecastRefreshTimer = setInterval(() => {
-      if (app.historyMode) return;
-      if (activeWin) refreshForecastTimeline(activeWin, true);
-    }, 60 * 1000);
+      if (app.historyMode || playback.isPlaying || app.isPlaying) return;
+      if (app.autoRefresh) {
+        runAutoRefreshTick().catch((err) => console.warn("[AutoRefresh] tick failed:", err));
+      } else if (activeWin) {
+        refreshForecastTimeline(activeWin, true);
+      }
+    }, AUTO_REFRESH_INTERVAL_MS);
     try {
       const groups = await loadPresetGroups();
       presetGroups = [...groups];
@@ -1292,15 +1326,16 @@
     win.allocParentId = null;
     win.allocMode = null;
     console.log(`[App] Load Data: group=${group.id} overrideLevel=${overrideLevel} win=${win.id} period=${win.period}`);
+    const isSilentLoad = Boolean(loadDataOpts?.silent);
     const map = getMapInstance(win.id);
     if (!map) {
       console.warn(`[App] Load Data skipped: map not ready for window ${win.id}`);
-      showToast("error", "Map not ready — please retry Load Data in a moment.");
+      if (!isSilentLoad) showToast("error", "Map not ready — please retry Load Data in a moment.");
       return;
     }
     if (!(await waitForMapStyle(map))) {
       console.warn(`[App] Load Data skipped: map style did not finish loading for window ${win.id}`);
-      showToast("error", "Map is still loading — please retry Load Data in a moment.");
+      if (!isSilentLoad) showToast("error", "Map is still loading — please retry Load Data in a moment.");
       return;
     }
     const loadSeq = (win.loadSeq || 0) + 1;
@@ -1410,6 +1445,7 @@
       const targetLevel = groupCopy.hasLevel === false ? null : (win.level || 500);
       const cycles = await resolveForecastCycles(pLayer?.model || "ECMWF_HR", pLayer?.element || "TMP", targetLevel, true);
       win.forecastCycle = cycles[0];
+      if (win === activeWin && cycles[0]) app.cycle = cycles[0];
       const tl = getOrCreateTimeline(win.id);
       tl.currentMode = "nwp";
       tl.forecastCycles = cycles;
@@ -1450,10 +1486,11 @@
         ? { overlay: true, overlayLayers: addedOverlayLayers }
         : (preserveStep ? { preserveStep: true } : {});
       if (!isOverlayLoad && isReloadCall) loadOpts.isReload = true;
+      if (!isOverlayLoad && loadDataOpts?.preserveVisibility) loadOpts.preserveVisibility = true;
       await loadPresetGroup(map, groupCopy, win.period, targetLevel, win, false, loadSeq, loadOpts);
     } catch (err) {
       console.error("[App] Load Data failed:", err);
-      showToast("error", `Load Data failed: ${err?.message || err}`);
+      if (!isSilentLoad) showToast("error", `Load Data failed: ${err?.message || err}`);
     }
     // Bridge loader's legacy timeline (win._obsTimeline) into the Svelte
     // per-window store the TimeSlider actually renders. Without this the
