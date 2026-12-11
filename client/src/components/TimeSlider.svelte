@@ -369,6 +369,7 @@
     tl.loopRange = {
       ...(tl.loopRange || { active: true, start: null, end: null }),
       ...nextRange,
+      mode: "obs",
       active: true,
     };
   }
@@ -429,8 +430,11 @@
     playback.isPlaying = true;
     app.isPlaying = true;
     ensureLoopRange();
+    const curMode = isObs ? "obs" : "nwp";
+    const modeChanged = Boolean(timeline.loopRange.mode && timeline.loopRange.mode !== curMode);
     timeline.loopRange.active = true;
-    if (timeline.loopRange.start == null || timeline.loopRange.end == null) {
+    timeline.loopRange.mode = curMode;
+    if (modeChanged || timeline.loopRange.start == null || timeline.loopRange.end == null) {
       if (isObs) {
         timeline.loopRange.start = 0;
         timeline.loopRange.end = Math.max(0, obsFiles.length - 1);
@@ -456,9 +460,12 @@
 
   function toggleLoopRange() {
     ensureLoopRange();
+    const curMode = isObs ? "obs" : "nwp";
+    const modeChanged = Boolean(timeline.loopRange.mode && timeline.loopRange.mode !== curMode);
     timeline.loopRange.active = !timeline.loopRange.active;
     if (timeline.loopRange.active) {
-      if (timeline.loopRange.start == null || timeline.loopRange.end == null) {
+      timeline.loopRange.mode = curMode;
+      if (modeChanged || timeline.loopRange.start == null || timeline.loopRange.end == null) {
         if (isObs) {
           timeline.loopRange.start = 0;
           timeline.loopRange.end = Math.max(0, obsFiles.length - 1);
@@ -632,6 +639,7 @@
       curEnd = Math.max(clampedIdx, curStart);
     }
 
+    timeline.loopRange.mode = isObs ? "obs" : "nwp";
     if (isObs) {
       timeline.loopRange.start = curStart;
       timeline.loopRange.end = curEnd;

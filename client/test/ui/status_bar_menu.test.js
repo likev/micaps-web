@@ -39,14 +39,14 @@ describe("Item 5 & 6: StatusBar Component & Layer Toggle UI", () => {
     expect(testUi.layersOpen).toBe(true);
   });
 
-  test("Item 5: StatusBar.svelte hosts .timeline-info with lead time, valid time, and cycle controls", () => {
+  test("Item 5: StatusBar.svelte hosts .timeline-info with NWP init cycle and valid time only (no duplicate lead/step)", () => {
     expect(statusBarSrc).toContain('class="timeline-info"');
-    expect(statusBarSrc).toContain('class="mode-badge"');
     expect(statusBarSrc).toContain('id="sl-select-forecast-cycle"');
-    expect(statusBarSrc).toContain('id="sl-time-lead-wrapper"');
-    expect(statusBarSrc).toContain('id="sl-time-lead-label"');
     expect(statusBarSrc).toContain('id="sl-time-valid-label"');
     expect(statusBarSrc).toContain('class="valid-label"');
+    expect(statusBarSrc).not.toContain('id="sl-time-lead-wrapper"');
+    expect(statusBarSrc).not.toContain('status.validStep');
+    expect(statusBarSrc).not.toContain('status.realTimeObs');
   });
 
   test("Item 5: TimeSlider.svelte no longer renders .timeline-info directly", () => {

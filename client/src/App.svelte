@@ -1436,27 +1436,44 @@
         if (!preserveStep && previousGroupId !== groupCopy.id) coercedStep = defaultStep;
         win.stepLength = coercedStep;
         const tl = getOrCreateTimeline(win.id);
+        const prevTlMode = tl.currentMode;
         tl.currentMode = "obs";
         tl.currentStepLength = coercedStep;
         tl.isUpperAirMode = isUpperLoad;
+        if (prevTlMode !== "obs" || (!preserveStep && previousGroupId && previousGroupId !== groupCopy.id)) {
+          tl.loopRange = { active: false, start: null, end: null };
+        }
       }
-    } else if (!isSpecialProfile && !isOverlayLoad && !groupCopy.isPlugin) {
-      const pLayer = groupCopy.layers?.find((l) => l.type === "contour" || l.type === "wind");
+    } else if (!isSpecialProfile && !groupCopy.isPlugin && (!isOverlayLoad || !win.isObservation)) {
+      const candidateLayers = (isOverlayLoad && Array.isArray(addedOverlayLayers) && addedOverlayLayers.length > 0)
+        ? addedOverlayLayers
+        : groupCopy.layers;
+      const pLayer = candidateLayers?.find((l) => l.type === "contour" || l.type === "wind")
+        || groupCopy.layers?.find((l) => l.type === "contour" || l.type === "wind");
       const targetLevel = groupCopy.hasLevel === false ? null : (win.level || 500);
       const cycles = await resolveForecastCycles(pLayer?.model || "ECMWF_HR", pLayer?.element || "TMP", targetLevel, true);
       win.forecastCycle = cycles[0];
       if (win === activeWin && cycles[0]) app.cycle = cycles[0];
       const tl = getOrCreateTimeline(win.id);
+      const prevTlMode = tl.currentMode;
+      if (prevTlMode !== "nwp" && playback.isPlaying) {
+        playback.isPlaying = false;
+        app.isPlaying = false;
+      }
       tl.currentMode = "nwp";
       tl.forecastCycles = cycles;
       tl.currentInitCycle = cycles[0];
+      if (prevTlMode !== "nwp" || (!preserveStep && previousGroupId && previousGroupId !== groupCopy.id)) {
+        tl.loopRange = { active: false, start: null, end: null };
+      }
       // v1.1.0 setTimelineMode(nwp): init step + rebuild periods from it so
       // the step select and chips always have coherent init values.
       let nwpStep = parseInt(previousStepLength ?? win.stepLength, 10);
-      if (![1, 3, 6, 12, 24].includes(nwpStep) || (!preserveStep && previousGroupId !== groupCopy.id)) nwpStep = 6;
+      if (![1, 3, 6, 12, 24].includes(nwpStep) || (!preserveStep && (prevTlMode !== "nwp" || previousGroupId !== groupCopy.id))) nwpStep = 6;
       win.stepLength = nwpStep;
       tl.currentStepLength = nwpStep;
       tl.discretePeriods = getPeriodsForStep(nwpStep);
+      win.discretePeriods = [...tl.discretePeriods];
       const pIdx = tl.discretePeriods.indexOf(win.period ?? 24);
       tl.currentPeriodIdx = pIdx !== -1 ? pIdx : Math.min(4, tl.discretePeriods.length - 1);
       const rainHours = getRainAccumulationHoursForWindow(win) ??
@@ -1477,6 +1494,13 @@
       } else if (tl.disabledPeriods && tl.disabledPeriods.length > 0) {
         tl.disabledPeriods = [];
       }
+      win._nwpTimeline = {
+        period: win.period ?? tl.discretePeriods[tl.currentPeriodIdx] ?? 24,
+        winTitle: `W${(win?.winIdx ?? 0) + 1}: ${groupCopy.name}`,
+        initCycle: win.forecastCycle,
+        cycles,
+        stepLength: nwpStep,
+      };
     }
 
     try {
@@ -2805,6 +2829,10 @@
       if (hovmollerController.isActive(win)) return;
     } catch {}
     const tl = getOrCreateTimeline(win.id);
+    if (!win.isObservation && tl.currentMode !== "nwp") {
+      tl.currentMode = "nwp";
+      tl.loopRange = { active: false, start: null, end: null };
+    }
     if (!tl.discretePeriods || tl.discretePeriods.length === 0) {
       const baseTl = visible[0] ? timelinesByWindow[visible[0].id] : null;
       if (baseTl && Array.isArray(baseTl.discretePeriods) && baseTl.discretePeriods.length > 0) {
@@ -2818,6 +2846,12 @@
         tl.currentStepLength = win.stepLength || 6;
         const pIdx = tl.discretePeriods.indexOf(win.period ?? 24);
         tl.currentPeriodIdx = pIdx !== -1 ? pIdx : 0;
+      } else if (!win.isObservation) {
+        const fallbackStep = [1, 3, 6, 12, 24].includes(parseInt(win.stepLength, 10)) ? parseInt(win.stepLength, 10) : 6;
+        tl.discretePeriods = getPeriodsForStep(fallbackStep);
+        tl.currentStepLength = fallbackStep;
+        const pIdx = tl.discretePeriods.indexOf(win.period ?? 24);
+        tl.currentPeriodIdx = pIdx !== -1 ? pIdx : Math.min(4, tl.discretePeriods.length - 1);
       }
     }
     const rainHours = getRainAccumulationHoursForWindow(win) ?? getRainAccumulationHours(win.element);

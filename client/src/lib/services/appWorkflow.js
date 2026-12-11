@@ -247,10 +247,14 @@ export function applyPresetToWindow(win, group, overrideLevel = null, timelinesM
         timelinesMap[win.id] = tl;
       }
     }
+    const prevMode = tl.currentMode;
     if (win.isObservation) {
       tl.currentMode = "obs";
     } else if (!isSpecialProfile) {
       tl.currentMode = "nwp";
+    }
+    if ((prevMode && prevMode !== tl.currentMode) || (previousGroupId && previousGroupId !== groupCopy.id)) {
+      tl.loopRange = { active: false, start: null, end: null };
     }
     if (groupCopy.pacemaker) {
       tl.pacemakerId = groupCopy.pacemaker;
@@ -518,6 +522,7 @@ export function setFocusedDatasetGroup(win, groupId, timeline = null) {
   if (!targetDesc) return null;
 
   // Snapshot outgoing group state before switching
+  const prevIsObs = Boolean(win.isObservation);
   if (activeGroup.focusedGroupId && activeGroup.focusedGroupId !== groupId) {
     snapshotFocusedGroupState(win, timeline);
   }
@@ -528,6 +533,9 @@ export function setFocusedDatasetGroup(win, groupId, timeline = null) {
   // Sync window + activeGroup control properties to the focused dataset group
   win.isObservation = Boolean(targetDesc.isObservation);
   activeGroup.isObservation = Boolean(targetDesc.isObservation);
+  if (timeline && prevIsObs !== win.isObservation) {
+    timeline.loopRange = { active: false, start: null, end: null };
+  }
   activeGroup.hasLevel = targetDesc.hasLevel !== false;
   activeGroup.defaultLevel = targetDesc.defaultLevel ?? null;
   if (Array.isArray(targetDesc.levels) && targetDesc.levels.length > 0) {
@@ -712,9 +720,10 @@ export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = 
   }
 
   // Decide which group receives initial focus after overlay:
-  // If incoming is strictly finer observation cadence, or existing has no vertical level
-  // while incoming does, or both are NWP, focus incoming; otherwise keep current focus
-  // (e.g. Cloud 15m stays focused when overlaying 3h Surface; user can click any group to focus it).
+  // - Obs + Obs: focus incoming if strictly finer cadence or if existing has no vertical level while incoming does.
+  // - NWP + NWP: focus incoming.
+  // - Obs -> NWP: focus incoming NWP so its forecast leads & levels are immediately controllable.
+  // - NWP -> Obs: keep NWP unless existing has no vertical level while incoming does.
   const prevFocusedId = existingCopy.focusedGroupId || datasetGroups[0]?.id;
   const prevFocusedDesc = datasetGroups.find((g) => g.id === prevFocusedId) || datasetGroups[0];
   let shouldFocusIncoming = false;
@@ -724,7 +733,7 @@ export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = 
     if (incCadence < prevCadence || (!prevFocusedDesc.hasLevel && incomingDesc.hasLevel)) {
       shouldFocusIncoming = true;
     }
-  } else if (!incomingDesc.isObservation && !prevFocusedDesc?.isObservation) {
+  } else if (!incomingDesc.isObservation) {
     shouldFocusIncoming = true;
   } else if (!prevFocusedDesc?.hasLevel && incomingDesc.hasLevel) {
     shouldFocusIncoming = true;
@@ -740,7 +749,7 @@ export function mergePresetGroups(existingGroup, incomingGroup, overrideLevel = 
     focusedGroupId: activeFocusedDesc?.id || nextFocusedId,
     layers: mergedLayers,
     name: combineNames(existingCopy.name, incomingCopy.name),
-    isObservation: Boolean(existingCopy.isObservation),
+    isObservation: Boolean(activeFocusedDesc?.isObservation),
   };
 
   if (existingCopy.name_en || incomingCopy.name_en) {
@@ -798,6 +807,13 @@ export function applyOverlayPresetToWindow(win, incomingGroup, overrideLevel = n
   win.focusedGroupId = mergedGroup.focusedGroupId;
 
   const focusedDesc = getFocusedDatasetGroup(win);
+  if (focusedDesc) {
+    win.isObservation = Boolean(focusedDesc.isObservation);
+    mergedGroup.isObservation = Boolean(focusedDesc.isObservation);
+    if (!focusedDesc.isObservation && focusedDesc.model) {
+      win.model = focusedDesc.model;
+    }
+  }
   if (focusedDesc?.hasLevel) {
     const nextLvl = focusedDesc.level ?? focusedDesc.defaultLevel;
     if (nextLvl !== undefined && nextLvl !== null) {
@@ -827,10 +843,14 @@ export function applyOverlayPresetToWindow(win, incomingGroup, overrideLevel = n
         timelinesMap[win.id] = tl;
       }
     }
+    const prevMode = tl.currentMode;
     if (win.isObservation) {
       tl.currentMode = "obs";
     } else if (!isSpecialProfile) {
       tl.currentMode = "nwp";
+    }
+    if (prevMode && prevMode !== tl.currentMode) {
+      tl.loopRange = { active: false, start: null, end: null };
     }
   }
 
@@ -842,7 +862,8 @@ export function applyOverlayPresetToWindow(win, incomingGroup, overrideLevel = n
  */
 export function stepWindowTimeline(tl, delta) {
   if (!tl) return null;
-  const loopActive = Boolean(tl.loopRange?.active && tl.loopRange?.start != null && tl.loopRange?.end != null);
+  const loopModeMismatch = Boolean(tl.loopRange?.mode && tl.loopRange.mode !== tl.currentMode);
+  const loopActive = Boolean(!loopModeMismatch && tl.loopRange?.active && tl.loopRange?.start != null && tl.loopRange?.end != null);
   const loopStart = loopActive ? Math.min(tl.loopRange.start, tl.loopRange.end) : null;
   const loopEnd = loopActive ? Math.max(tl.loopRange.start, tl.loopRange.end) : null;
 
@@ -967,12 +988,20 @@ export function stepWindowTimeline(tl, delta) {
     const numSteps = Math.max(1, Math.abs(delta));
     let nextIdx = (typeof tl.currentPeriodIdx === "number" && tl.currentPeriodIdx >= 0) ? tl.currentPeriodIdx : 0;
 
+    const isPeriodDisabled = (p) => {
+      if (!tl.disabledPeriods) return false;
+      const numP = Number(p);
+      return Array.isArray(tl.disabledPeriods)
+        ? (tl.disabledPeriods.includes(p) || tl.disabledPeriods.includes(numP))
+        : (tl.disabledPeriods instanceof Set ? (tl.disabledPeriods.has(p) || tl.disabledPeriods.has(numP)) : false);
+    };
+
     if (loopActive) {
       const cycleTs = tl.currentInitCycle ? parseTimestamp(tl.currentInitCycle) : null;
-      let minIdx = -1;
-      let maxIdx = -1;
+      const validLoopIndices = [];
       for (let i = 0; i < len; i++) {
         const p = Number(tl.discretePeriods[i]);
+        if (isPeriodDisabled(tl.discretePeriods[i])) continue;
         let inRange = false;
         if (loopStart > 100000000 && cycleTs) {
           const validTs = cycleTs + p * 3600 * 1000;
@@ -981,36 +1010,36 @@ export function stepWindowTimeline(tl, delta) {
           inRange = p >= loopStart && p <= loopEnd;
         }
         if (inRange) {
-          if (minIdx === -1) minIdx = i;
-          maxIdx = i;
+          validLoopIndices.push(i);
         }
       }
-        if (minIdx !== -1 && maxIdx !== -1 && minIdx <= maxIdx) {
-          if (delta > 0) {
-            if (tl.currentPeriodIdx < minIdx || tl.currentPeriodIdx >= maxIdx) {
-              nextIdx = minIdx;
-            } else {
-              nextIdx = tl.currentPeriodIdx + 1;
-            }
-          } else if (delta < 0) {
-            if (tl.currentPeriodIdx <= minIdx || tl.currentPeriodIdx > maxIdx) {
-              nextIdx = maxIdx;
-            } else {
-              nextIdx = tl.currentPeriodIdx - 1;
-            }
+      if (validLoopIndices.length >= 2) {
+        const curPos = validLoopIndices.indexOf(tl.currentPeriodIdx);
+        if (delta > 0) {
+          if (curPos === -1 || curPos >= validLoopIndices.length - 1) {
+            nextIdx = validLoopIndices[0];
+          } else {
+            nextIdx = validLoopIndices[curPos + 1];
           }
-          tl.currentPeriodIdx = nextIdx;
-          const p = tl.discretePeriods[tl.currentPeriodIdx];
-          const validTs = cycleTs ? (cycleTs + Number(p) * 3600 * 1000) : null;
-          tl.wallClockCursor = validTs;
-          return {
-            isObs: false,
-            period: p,
-            cycle: tl.currentInitCycle,
-            cursorTime: validTs,
-            _seq: ++tl.periodStepSeq,
-          };
+        } else if (delta < 0) {
+          if (curPos <= 0) {
+            nextIdx = validLoopIndices[validLoopIndices.length - 1];
+          } else {
+            nextIdx = validLoopIndices[curPos - 1];
+          }
         }
+        tl.currentPeriodIdx = nextIdx;
+        const p = tl.discretePeriods[tl.currentPeriodIdx];
+        const validTs = cycleTs ? (cycleTs + Number(p) * 3600 * 1000) : null;
+        tl.wallClockCursor = validTs;
+        return {
+          isObs: false,
+          period: p,
+          cycle: tl.currentInitCycle,
+          cursorTime: validTs,
+          _seq: ++tl.periodStepSeq,
+        };
+      }
     }
 
     const hasDisabled = Boolean(

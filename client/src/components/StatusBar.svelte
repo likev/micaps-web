@@ -9,14 +9,12 @@
     playback,
   } from "../lib/stores/timeline.svelte.js";
   import {
-    formatLeadTime,
-    formatObsTimestamp,
     formatForecastInitTime,
     formatForecastValidTime,
   } from "../utils/formatters.js";
   import { getWindowById } from "../lib/stores/tabs.svelte.js";
   import { getLayersForWindow } from "../lib/stores/layers.svelte.js";
-  import { formatStepLabel, isSatelliteGroup } from "../lib/stores/timelineMath.js";
+  import { isSatelliteGroup } from "../lib/stores/timelineMath.js";
   import { cursorProbeState } from "../lib/stores/cursorProbe.svelte.js";
   import { reapplyLightingCompensation } from "../services/lightingController.js";
   import { t, getGlobalLocale } from "../lib/stores/i18n.svelte.js";
@@ -27,9 +25,6 @@
   let winLayers = $derived(winId ? getLayersForWindow(winId) : []);
   let hasWeatherLayers = $derived(
     Array.isArray(winLayers) && winLayers.some((l) => l && l.type !== "pmtiles" && !String(l.id || "").startsWith("layer-pmtiles"))
-  );
-  let showTimelineInfo = $derived(
-    Boolean(ui.timelineVisible && !ui.configOpen && (activeWin?.activeGroup || hasWeatherLayers))
   );
 
   let isSatellite = $derived.by(() => {
@@ -65,11 +60,16 @@
   let isObs = $derived(timeline.currentMode === "obs");
   let periods = $derived(timeline.discretePeriods || []);
   let activePeriod = $derived(periods[timeline.currentPeriodIdx] ?? 0);
-  let obsFiles = $derived(timeline.obsFiles || []);
-  let activeObsFile = $derived(obsFiles[timeline.currentObsIdx] || "");
   let cycles = $derived(timeline.forecastCycles || []);
   let currentCycle = $derived(timeline.currentInitCycle || "");
-  let stepLength = $derived(timeline.currentStepLength || (isObs ? 3 : 6));
+  let showTimelineInfo = $derived(
+    Boolean(
+      ui.timelineVisible &&
+      !ui.configOpen &&
+      (activeWin?.activeGroup || hasWeatherLayers) &&
+      (!isObs || (app.historyMode && app.historyDate))
+    )
+  );
 
   let statusText = $state("Connecting...");
   let statusState = $state("connecting"); // connected | warning | disconnected
@@ -225,7 +225,7 @@
     </button>
   </div>
 
-  <!-- Center section: timeline-info -->
+  <!-- Center section: timeline-info (NWP Init & Valid only; History badge when active) -->
   <div class="status-bar-center">
     <div
       class="timeline-info"
@@ -238,9 +238,6 @@
           {t("status.historyBadge", { date: app.historyDate })}
         </span>
       {/if}
-      <span class="mode-badge" class:obs-badge={isObs}>
-        {isObs ? t("status.observation") : t("status.nwpForecast")}
-      </span>
 
       {#if !isObs}
         <div class="init-time-control">
@@ -260,24 +257,16 @@
             {/each}
           </select>
         </div>
+
+        <div id="sl-time-valid-label" class="valid-label">
+          {#if currentCycle}
+            <span class="valid-prefix">{isZh ? "有效:" : "Valid:"}</span>
+            <strong class="valid-value">{formatForecastValidTime(currentCycle, activePeriod)}</strong>
+          {:else}
+            --
+          {/if}
+        </div>
       {/if}
-
-      <div id="sl-time-lead-wrapper">
-        <span class="lead-prefix">{isObs ? t("status.obsTime") : t("status.forecastLead")}</span>
-        <strong id="sl-time-lead-label">
-          {isObs ? (activeObsFile ? formatObsTimestamp(activeObsFile) : "--") : formatLeadTime(activePeriod)}
-        </strong>
-      </div>
-
-      <div id="sl-time-valid-label" class="valid-label">
-        {#if isObs}
-          {t("status.realTimeObs", { step: formatStepLabel(stepLength) })}
-        {:else if currentCycle}
-          {t("status.validStep", { valid: formatForecastValidTime(currentCycle, activePeriod), step: formatStepLabel(stepLength) })}
-        {:else}
-          --
-        {/if}
-      </div>
     </div>
 
     <!-- Item C: Live Coordinates & Value Probe -->
@@ -428,6 +417,7 @@
     min-width: 0;
     flex: 1;
     justify-content: center;
+    gap: 10px;
   }
 
   .btn-toggle-lighting {
@@ -522,7 +512,6 @@
     align-items: center;
     gap: 5px;
     padding: 2px 7px;
-    margin-left: 10px;
     border-radius: 4px;
     background: var(--bg-card, #21262d);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
@@ -689,23 +678,6 @@
     letter-spacing: 0.5px;
   }
 
-  .mode-badge {
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: rgba(56, 139, 253, 0.18);
-    border: 1px solid var(--accent-blue, #388bfd);
-    color: #79c0ff;
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-  }
-
-  .mode-badge.obs-badge {
-    background: rgba(46, 160, 67, 0.18);
-    border-color: #2ea043;
-    color: #56d364;
-  }
-
   .init-time-control {
     display: flex;
     align-items: center;
@@ -735,27 +707,24 @@
     border-color: var(--accent-blue, #388bfd);
   }
 
-  #sl-time-lead-wrapper {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .lead-prefix {
-    color: var(--text-secondary, #8b949e);
-  }
-
-  #sl-time-lead-label {
-    color: var(--text-primary, #e6edf3);
-  }
-
   .valid-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: var(--text-secondary, #8b949e);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+  }
+
+  .valid-prefix {
+    color: var(--text-secondary, #8b949e);
+  }
+
+  .valid-value {
+    color: var(--text-primary, #e6edf3);
+    font-weight: 600;
   }
 
   .status-indicator {
@@ -797,7 +766,6 @@
     font-family: var(--font-mono, monospace);
     font-size: 11px;
     color: var(--text-primary, #e6edf3);
-    margin-left: 12px;
     white-space: nowrap;
   }
 
