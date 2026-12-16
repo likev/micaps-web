@@ -519,7 +519,7 @@
     try {
       syncProfilePanelsForWindow(win, getMapInstance(win.id));
     } catch {}
-    if (hasData && !win.isObservation) refreshForecastTimeline(win, true);
+    if (hasData && !win.isObservation) refreshForecastTimeline(win, false);
   }
 
   function handleAddWindow() {

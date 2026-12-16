@@ -151,6 +151,7 @@ export function updateMapLibreContour(map, isobands, isolines, options = {}) {
     const labelData = visibleLabel ? isolines : emptyFC;
     const hasLabelData = Array.isArray(labelData.features) && labelData.features.length > 0;
     const isolineLabelSrc = map.getSource(isolineLabelSrcId);
+    const addedNewLabelLayer = !isolineLabelSrc;
     if (isolineLabelSrc) {
       const curLabelFeatures = isolineLabelSrc._data?.geojson?.features || isolineLabelSrc._data?.features || isolineLabelSrc.data?.features || [];
       if (hasLabelData || (!visibleLabel && curLabelFeatures.length > 0)) {
@@ -206,9 +207,13 @@ export function updateMapLibreContour(map, isobands, isolines, options = {}) {
     // MapLibre GL v5 using local Canvas SDF glyphs (no style.glyphs URL) can skip
     // initial symbol placement for newly added GeoJSON line-symbol layers until the
     // camera transform ticks once AFTER the GeoJSON source finishes tiling (`idle`).
-    // Wait for `idle` (with a fallback timer) and, only if 0 labels rendered despite
-    // visible features, perform one imperceptible zoom nudge so labels appear right away.
+    // Run ONLY once when a new label layer is added (never on pan/zoom setData
+    // re-renders), skip if the user is actively moving/zooming or if 0 isolines are
+    // visible in the viewport (e.g. sparse rain), and tag jumpTo with
+    // `_micapsLabelNudge` + `_micapsSync` so split-view camera sync & contourReRender
+    // never enter a jitter feedback loop.
     if (
+      addedNewLabelLayer &&
       visibleLabel &&
       hasLabelData &&
       typeof map.queryRenderedFeatures === "function" &&
@@ -217,6 +222,8 @@ export function updateMapLibreContour(map, isobands, isolines, options = {}) {
     ) {
       if (!map.__pendingLabelLayerIds) map.__pendingLabelLayerIds = new Set();
       map.__pendingLabelLayerIds.add(isolineLabelLayerId);
+      if (!map.__pendingLabelLineLayerIds) map.__pendingLabelLineLayerIds = new Map();
+      map.__pendingLabelLineLayerIds.set(isolineLabelLayerId, isolineLayerId);
       const runPlacementCheck = () => {
         if (map.__labelPlacementTimer) {
           clearTimeout(map.__labelPlacementTimer);
@@ -226,15 +233,26 @@ export function updateMapLibreContour(map, isobands, isolines, options = {}) {
         const ids = Array.from(map.__pendingLabelLayerIds || []);
         map.__pendingLabelLayerIds?.clear();
         try {
+          if (typeof map.isMoving === "function" && map.isMoving()) return;
+          if (typeof map.isZooming === "function" && map.isZooming()) return;
           const activeIds = ids.filter((id) => map.getLayer?.(id) && map.getLayoutProperty?.(id, "visibility") !== "none");
           if (activeIds.length === 0) return;
+          // Only nudge if at least one corresponding isoline is actually rendered in
+          // the current viewport (sparse fields like Rain12 may have 0 lines on screen).
+          const lineIds = activeIds
+            .map((id) => map.__pendingLabelLineLayerIds?.get(id))
+            .filter((lid) => lid && map.getLayer?.(lid));
+          if (lineIds.length > 0) {
+            const visibleLines = map.queryRenderedFeatures({ layers: lineIds });
+            if (!visibleLines || visibleLines.length === 0) return;
+          }
           const rendered = map.queryRenderedFeatures({ layers: activeIds });
           if (!rendered || rendered.length === 0) {
             const z = map.getZoom();
             if (Number.isFinite(z)) {
               const dir = map.__labelNudgeDir === -1 ? 1 : -1;
               map.__labelNudgeDir = dir;
-              map.jumpTo({ zoom: z + dir * 1e-3 });
+              map.jumpTo({ zoom: z + dir * 1e-3 }, { _micapsLabelNudge: true, _micapsSync: true });
             }
           }
         } catch {}

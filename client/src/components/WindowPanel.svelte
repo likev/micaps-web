@@ -116,8 +116,8 @@
   data-win-id={win.id}
   id={win.panelId || `win-panel-${win.tabId || 1}-${win.uid ?? win.winIdx}`}
   tabindex="-1"
-  onpointerdown={() => onFocus && onFocus(win)}
-  onclick={() => onFocus && onFocus(win)}
+  onpointerdown={() => { if (!isActive && onFocus) onFocus(win); }}
+  onclick={() => { if (!isActive && onFocus) onFocus(win); }}
 >
   <div
     class="win-header"

@@ -58,6 +58,63 @@ function isVisibleById(tab, winId, getVisible) {
  *   copy stays `layout === "1x1"` forever and every onMove bails — exactly
  *   the reported "move/zoom in one window didn't sync" bug.
  */
+// Per-tab camera sync coordinator: tracks the active user-gesture leader and
+// pending rAF cancelers so sibling windows never fight back with stale frames
+// or cancel an active drag/wheel gesture on another split pane.
+const tabSyncState = new Map(); // tabId -> { leaderWinId, leaderUntil, cancelers: Map<winId, fn> }
+
+function getTabSyncCtrl(tabId) {
+  let ctrl = tabSyncState.get(tabId);
+  if (!ctrl) {
+    ctrl = { leaderWinId: null, leaderUntil: 0, cancelers: new Map() };
+    tabSyncState.set(tabId, ctrl);
+  }
+  return ctrl;
+}
+
+function isMapStyleReadyForSync(m) {
+  if (!m) return false;
+  if (typeof m.isStyleLoaded !== "function") return true;
+  if (m.isStyleLoaded()) return true;
+  if (m.__styleBootLoaded) return true;
+  if (typeof m.getStyle === "function") {
+    try {
+      const style = m.getStyle();
+      if (style && Array.isArray(style.layers) && style.layers.length > 0) return true;
+    } catch {}
+  }
+  return false;
+}
+
+function camerasNearlyEqual(mapA, target) {
+  if (!mapA || !target || typeof mapA.getCenter !== "function" || typeof mapA.getZoom !== "function") {
+    return false;
+  }
+  try {
+    const c = mapA.getCenter();
+    const tc = target.center;
+    const lngA = Array.isArray(c) ? c[0] : c?.lng;
+    const latA = Array.isArray(c) ? c[1] : c?.lat;
+    const lngB = Array.isArray(tc) ? tc[0] : tc?.lng;
+    const latB = Array.isArray(tc) ? tc[1] : tc?.lat;
+    if (!Number.isFinite(lngA) || !Number.isFinite(latA) || !Number.isFinite(lngB) || !Number.isFinite(latB)) {
+      return false;
+    }
+    const zA = mapA.getZoom();
+    const pA = typeof mapA.getPitch === "function" ? mapA.getPitch() : 0;
+    const bA = typeof mapA.getBearing === "function" ? mapA.getBearing() : 0;
+    return (
+      Math.abs(lngA - lngB) < 1e-6 &&
+      Math.abs(latA - latB) < 1e-6 &&
+      Math.abs(zA - (target.zoom ?? zA)) < 1e-5 &&
+      Math.abs(pA - (target.pitch ?? pA)) < 1e-3 &&
+      Math.abs(bA - (target.bearing ?? bA)) < 1e-3
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function registerWindowMapSync(win, map, opts = {}) {
   if (!win || !map) return () => {};
   const winId = win.id;
@@ -86,29 +143,90 @@ export function registerWindowMapSync(win, map, opts = {}) {
     const activeMap = getMap(activeWin.id) || activeWin.map;
     if (!activeMap || typeof activeMap.getCenter !== "function") return;
     try {
-      map.jumpTo({
+      const targetCam = {
         center: activeMap.getCenter(),
         zoom: activeMap.getZoom(),
         pitch: activeMap.getPitch(),
         bearing: activeMap.getBearing(),
-      });
+      };
+      if (!camerasNearlyEqual(map, targetCam)) {
+        map.jumpTo(targetCam, { _micapsSync: true });
+      }
     } catch {}
   };
 
-  if (map.isStyleLoaded && map.isStyleLoaded()) {
+  if (isMapStyleReadyForSync(map)) {
     alignToActive();
   } else if (typeof map.once === "function") {
     map.once("load", alignToActive);
   }
 
   let syncAnimId = null;
-  const onMove = () => {
+  const cancelPendingFrame = () => {
+    if (syncAnimId) {
+      const cancel = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout;
+      cancel(syncAnimId);
+      syncAnimId = null;
+    }
+  };
+
+  const claimLeadership = (tab) => {
+    if (!tab) return;
+    const ctrl = getTabSyncCtrl(tab.id);
+    ctrl.leaderWinId = winId;
+    ctrl.leaderUntil = Date.now() + 400;
+    for (const [otherId, cancelFn] of ctrl.cancelers.entries()) {
+      if (otherId !== winId) {
+        try { cancelFn(); } catch {}
+      }
+    }
+  };
+
+  const onUserInteractStart = (e) => {
+    if (e?._micapsSync || e?._micapsLabelNudge) return;
+    const tab = getTab();
+    if (!tab || tab.syncMap === false || tab.layout === "1x1") return;
+    if (!isVisibleById(tab, winId, getVisible)) return;
+    if (e?.originalEvent) {
+      claimLeadership(tab);
+    }
+  };
+
+  const onMoveEnd = (e) => {
+    if (e?._micapsSync || e?._micapsLabelNudge) return;
+    const tab = getTab();
+    if (!tab) return;
+    const ctrl = tabSyncState.get(tab.id);
+    if (ctrl && ctrl.leaderWinId === winId) {
+      ctrl.leaderUntil = Date.now() + 60;
+    }
+  };
+
+  const onMove = (e) => {
+    if (e?._micapsSync || e?._micapsLabelNudge) return;
     // Read the tab LIVE on every event: layout/syncMap may have changed
     // since registration (1x1 -> 1x2/2x2, sync toggled).
     const tab = getTab();
     if (!tab || tab.syncMap === false || tab.layout === "1x1") return;
     if (coreTabsState.syncingTabs.has(tab.id)) return;
     if (!isVisibleById(tab, winId, getVisible)) return;
+
+    const ctrl = getTabSyncCtrl(tab.id);
+    ctrl.cancelers.set(winId, cancelPendingFrame);
+    const now = Date.now();
+    if (e?.originalEvent) {
+      claimLeadership(tab);
+    } else if (ctrl.leaderWinId && ctrl.leaderWinId !== winId && now < ctrl.leaderUntil) {
+      // Another pane is actively being dragged/zoomed by the user — never jump back on it.
+      return;
+    } else {
+      // Cancel any stale queued follower sync frames before scheduling ours.
+      for (const [otherId, cancelFn] of ctrl.cancelers.entries()) {
+        if (otherId !== winId) {
+          try { cancelFn(); } catch {}
+        }
+      }
+    }
 
     if (syncAnimId) return;
     const schedule = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 16);
@@ -118,21 +236,26 @@ export function registerWindowMapSync(win, map, opts = {}) {
       const liveTab = getTab();
       if (!liveTab || liveTab.syncMap === false || liveTab.layout === "1x1") return;
       if (coreTabsState.syncingTabs.has(liveTab.id)) return;
+      const liveCtrl = getTabSyncCtrl(liveTab.id);
+      if (liveCtrl.leaderWinId && liveCtrl.leaderWinId !== winId && Date.now() < liveCtrl.leaderUntil) {
+        return;
+      }
       coreTabsState.syncingTabs.add(liveTab.id);
       try {
-        const center = map.getCenter();
-        const zoom = map.getZoom();
-        const pitch = map.getPitch();
-        const bearing = map.getBearing();
+        const targetCam = {
+          center: map.getCenter(),
+          zoom: map.getZoom(),
+          pitch: map.getPitch(),
+          bearing: map.getBearing(),
+        };
 
         getVisible(liveTab).forEach((otherWin) => {
           if (!otherWin || otherWin.id === winId) return;
           const otherMap = getMap(otherWin.id) || otherWin.map;
           if (!otherMap || typeof otherMap.jumpTo !== "function") return;
-          const isLoaded = typeof otherMap.isStyleLoaded === "function" ? otherMap.isStyleLoaded() : true;
-          if (isLoaded) {
-            otherMap.jumpTo({ center, zoom, pitch, bearing });
-          }
+          if (!isMapStyleReadyForSync(otherMap)) return;
+          if (camerasNearlyEqual(otherMap, targetCam)) return;
+          otherMap.jumpTo(targetCam, { _micapsSync: true });
         });
       } catch (err) {
         // ignore disposed map instances
@@ -143,17 +266,29 @@ export function registerWindowMapSync(win, map, opts = {}) {
   };
 
   if (typeof map.on === "function") {
+    map.on("movestart", onUserInteractStart);
+    map.on("dragstart", onUserInteractStart);
+    map.on("zoomstart", onUserInteractStart);
     map.on("move", onMove);
+    map.on("moveend", onMoveEnd);
   }
 
   return () => {
-    if (syncAnimId) {
-      const cancel = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout;
-      cancel(syncAnimId);
-      syncAnimId = null;
+    cancelPendingFrame();
+    const ctrl = tabSyncState.get(winTabId);
+    if (ctrl) {
+      ctrl.cancelers.delete(winId);
+      if (ctrl.leaderWinId === winId) {
+        ctrl.leaderWinId = null;
+        ctrl.leaderUntil = 0;
+      }
     }
     if (typeof map.off === "function") {
+      map.off("movestart", onUserInteractStart);
+      map.off("dragstart", onUserInteractStart);
+      map.off("zoomstart", onUserInteractStart);
       map.off("move", onMove);
+      map.off("moveend", onMoveEnd);
     }
   };
 }
@@ -202,19 +337,20 @@ export function syncTabCameras(tab, opts = {}) {
 
   coreTabsState.syncingTabs.add(tab.id);
   try {
-    const center = map.getCenter();
-    const zoom = map.getZoom();
-    const pitch = map.getPitch();
-    const bearing = map.getBearing();
+    const targetCam = {
+      center: map.getCenter(),
+      zoom: map.getZoom(),
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
+    };
 
     getVisible(tab).forEach((otherWin) => {
       if (!otherWin || otherWin.id === activeWin.id) return;
       const otherMap = getMap(otherWin.id) || otherWin.map;
       if (!otherMap || typeof otherMap.jumpTo !== "function") return;
-      const isLoaded = typeof otherMap.isStyleLoaded === "function" ? otherMap.isStyleLoaded() : true;
-      if (isLoaded) {
-        otherMap.jumpTo({ center, zoom, pitch, bearing });
-      }
+      if (!isMapStyleReadyForSync(otherMap)) return;
+      if (camerasNearlyEqual(otherMap, targetCam)) return;
+      otherMap.jumpTo(targetCam, { _micapsSync: true });
     });
   } catch (err) {
     // ignore

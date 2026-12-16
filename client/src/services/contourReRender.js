@@ -18,6 +18,36 @@ const reRenderBusy = new Set();     // keys with an active recompute in flight
 const pendingReRenders = new Map(); // key -> boolean
 const lastBoundsKey = new Map();    // key -> serialized bounds string
 const handlerMaps = new Map();      // key -> map instance
+// Serialized cross-window compute queue: in 2x2 split-model views, running 4
+// high-res contour recomputes synchronously back-to-back blocks drag/zoom input
+// for 1-2s. Yielding a frame between panes keeps pointer/wheel input fluid.
+const computeQueue = new Map();     // key -> () => Promise<void>
+let computeQueueRunning = false;
+
+function enqueueCompute(key, fn) {
+  computeQueue.set(key, fn);
+  if (computeQueueRunning) return;
+  computeQueueRunning = true;
+  const drainNext = async () => {
+    const first = computeQueue.entries().next();
+    if (first.done) {
+      computeQueueRunning = false;
+      return;
+    }
+    const [nextKey, nextFn] = first.value;
+    computeQueue.delete(nextKey);
+    try {
+      await nextFn();
+    } catch {}
+    if (computeQueue.size > 0) {
+      // Yield a frame slice so browser drag/wheel events are processed between split panes
+      setTimeout(drainNext, 16);
+    } else {
+      computeQueueRunning = false;
+    }
+  };
+  drainNext();
+}
 // Fill coverage tracking (expand-on-demand fills): key -> expanded [w, s, e, n]
 // lon/lat box the last isoband-fill computation covered. Fills are computed
 // once at load for the load-time viewport; without this, zooming out or
@@ -100,6 +130,7 @@ function cleanupKey(key, map = null) {
   pendingReRenders.delete(key);
   lastBoundsKey.delete(key);
   lastFillBounds.delete(key);
+  computeQueue.delete(key);
 }
 
 /**
@@ -156,9 +187,14 @@ export function armContourReRender(map, layer, win = null, opts = {}) {
     lastFillBounds.delete(key);
   }
 
-  const triggerReRender = () => {
+  const triggerReRender = (e) => {
+    if (e?._micapsLabelNudge) return;
     const live = (win && typeof getLayerById === "function" ? getLayerById(layer.id, win) : null) || layer;
     if (live && live.visible === false) return;
+    if (live && live.type === "contour" && live.config?.showLine === false && !live.config?.showFill) {
+      // Raster-only contour layers are GPU-projected by MapLibre; no CPU re-contouring needed.
+      return;
+    }
     if (reRenderTimers.has(key)) {
       clearTimeout(reRenderTimers.get(key));
     }
@@ -170,6 +206,16 @@ export function armContourReRender(map, layer, win = null, opts = {}) {
 
     const timerId = setTimeout(() => {
       reRenderTimers.delete(key);
+
+      // Defer while the user is actively dragging or wheel-zooming so we never
+      // stall the main thread mid-gesture.
+      if (
+        (typeof map.isMoving === "function" && map.isMoving()) ||
+        (typeof map.isZooming === "function" && map.isZooming())
+      ) {
+        triggerReRender();
+        return;
+      }
 
       // Visibility check: pause re-rendering in hidden tabs until foregrounded
       if (typeof document !== "undefined" && document.hidden) {
@@ -302,6 +348,15 @@ export function armContourReRender(map, layer, win = null, opts = {}) {
                 ? getCompensatedGridView(liveLayer.gridData, lightingOpts)
                 : liveLayer.gridData;
 
+            // Scale per-pane effective cell budget when multiple split maps are
+            // armed simultaneously (e.g. 2x2 rain split-model) so each pane's
+            // contour recompute stays fast and never freezes drag/zoom input.
+            const armedMaps = new Set(handlerMaps.values());
+            const multiPaneCount = Math.max(1, Math.min(armedMaps.size, 4));
+            const effectiveBudget = (!Number.isFinite(opts.maxEffectiveCells) && multiPaneCount > 1)
+              ? Math.max(15000, Math.floor(budget / multiPaneCount))
+              : budget;
+
             renderContourLayers(map, effectiveGrid, liveLayer.element || "TMP", {
               ...liveLayer.config,
               layerId: liveLayer.id,
@@ -315,7 +370,7 @@ export function armContourReRender(map, layer, win = null, opts = {}) {
               showLine: liveLayer.visible !== false && liveLayer.config?.showLine !== false,
               showLabels: liveLayer.visible !== false && liveLayer.config?.showLabels !== false,
               viewportBounds: map.getBounds().toArray(),
-              maxEffectiveCells: budget,
+              maxEffectiveCells: effectiveBudget,
               onStats: (s) => {
                 liveLayer._lastContourStats = s;
                 if (typeof opts.onStats === "function") opts.onStats(s);
@@ -383,10 +438,11 @@ export function armContourReRender(map, layer, win = null, opts = {}) {
         }
       };
 
+      const scheduleCompute = () => enqueueCompute(key, runCompute);
       if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(runCompute, { timeout: 500 });
+        window.requestIdleCallback(scheduleCompute, { timeout: 500 });
       } else {
-        setTimeout(runCompute, 0);
+        setTimeout(scheduleCompute, 0);
       }
     }, 250);
 
