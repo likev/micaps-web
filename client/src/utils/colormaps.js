@@ -564,6 +564,35 @@ export function createColorResolver(element = "TMP", colormap = null, zMin = und
   const palMin = palette[0].val;
   const palMax = palette[palette.length - 1].val;
   const palLen = palette.length;
+
+  // Discrete meteorological precipitation brackets: each stop [val_i, val_{i+1})
+  // uses its exact solid category color with zero linear RGB blending/superposition
+  // between adjacent stops (matching the stepped legend bar 1:1).
+  if (isRain) {
+    const opaqueStops = palette.filter((s) => !Array.isArray(s?.color) || s.color[3] === undefined || s.color[3] > 0);
+    const effStops = opaqueStops.length > 0 ? opaqueStops : palette;
+    const minRainThreshold = Math.max(0.1, effStops[0].val);
+    const effLen = effStops.length;
+    return (val, out = new Uint8ClampedArray(4), offset = 0) => {
+      if (val < minRainThreshold) {
+        out[offset] = 0; out[offset + 1] = 0; out[offset + 2] = 0; out[offset + 3] = 0;
+        return out;
+      }
+      let chosen = effStops[0].color;
+      for (let i = effLen - 1; i >= 0; i--) {
+        if (val >= effStops[i].val) {
+          chosen = effStops[i].color;
+          break;
+        }
+      }
+      out[offset] = chosen[0];
+      out[offset + 1] = chosen[1];
+      out[offset + 2] = chosen[2];
+      out[offset + 3] = chosen[3];
+      return out;
+    };
+  }
+
   const hgtScale = isHGT && palMax > 2500;
   const albedoFractionScale = isAlbedo && palMax >= 50 && zMax !== undefined && zMax <= 1.0;
 
@@ -716,8 +745,12 @@ export function getElementLevels(element = "TMP", zMin, zMax, colormap = null) {
   const cmUpper = (typeof colormap === "string" ? colormap : "").toUpperCase();
 
   if (isRainElement(element) || isRainElement(colormap) || cmUpper.includes("RAIN")) {
-    const rawLevels = (palette && palette.length >= 2)
-      ? palette.map((s) => (s.val < 0.1 ? 0.1 : s.val))
+    const visibleStops = Array.isArray(palette)
+      ? palette.filter((s) => !Array.isArray(s?.color) || s.color[3] === undefined || s.color[3] > 0)
+      : [];
+    const sourceStops = visibleStops.length >= 2 ? visibleStops : palette;
+    const rawLevels = (sourceStops && sourceStops.length >= 2)
+      ? sourceStops.map((s) => (s.val < 0.1 ? 0.1 : s.val))
       : [0.1, 1, 10, 25, 50, 100, 250];
     const uniqueSorted = Array.from(new Set(rawLevels)).sort((a, b) => a - b);
     return uniqueSorted.length >= 2 ? uniqueSorted : [0.1, 1, 10, 25, 50, 100, 250];
@@ -860,31 +893,33 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
 
   if (isRain) {
     // For precipitation categorized palettes (ranks: light, moderate, heavy, downpour...)
-    // Each stop defines a distinct category band of equal width
-    // E.g. 7 stops: 7 bands of 100/7% = 14.29% each.
-    // Tick i is placed at the start boundary of band i: i * (100 / N)%
-    const stepPct = 100 / N;
-    for (let i = 0; i < N; i++) {
-      const s = uniqueStops[i];
+    // Exclude transparent dry-ground entries (alpha === 0, e.g. XML <entry value="0.00" rgba="255,255,255,0" />)
+    // so they don't render as an opaque white block shifting all legend categories right.
+    const opaqueRainStops = uniqueStops.filter((s) => s.color[3] === undefined || s.color[3] > 0);
+    const rainStops = opaqueRainStops.length > 0 ? opaqueRainStops : uniqueStops;
+    const rainN = rainStops.length;
+    const stepPct = 100 / rainN;
+    for (let i = 0; i < rainN; i++) {
+      const s = rainStops[i];
       const startPct = Math.round(i * stepPct * 100) / 100;
       const endPct = Math.round((i + 1) * stepPct * 100) / 100;
       const cStr = `rgb(${s.color.slice(0, 3).join(",")})`;
       bands.push({
         startVal: s.val,
-        endVal: i < N - 1 ? uniqueStops[i + 1].val : Infinity,
+        endVal: i < rainN - 1 ? rainStops[i + 1].val : Infinity,
         startPct,
         endPct,
         color: s.color,
         colorStr: cStr,
       });
 
-      const label = `${formatTickVal(s.val)}${i === N - 1 && unit ? ` ${unit}` : ""}`.trim();
+      const label = `${formatTickVal(s.val)}${i === rainN - 1 && unit ? ` ${unit}` : ""}`.trim();
       ticks.push({
         value: s.val,
         label,
         percent: startPct,
         isFirst: i === 0,
-        isLast: i === N - 1,
+        isLast: i === rainN - 1,
         color: cStr,
       });
     }

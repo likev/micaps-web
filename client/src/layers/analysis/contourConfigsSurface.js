@@ -128,9 +128,7 @@ export const SURFACE_CONTOUR_CONFIGS = {
       return null;
     },
     getLevels: (minV, maxV) => {
-      const thresholds = [0.1, 1, 5, 10, 25, 50, 100, 150];
-      const filtered = thresholds.filter((l) => l <= maxV + 1);
-      return filtered.length >= 2 ? filtered : [0.1, 1, 5, 10];
+      return [0.1, 1, 10, 25, 50, 100, 250];
     },
   },
   WIND: {

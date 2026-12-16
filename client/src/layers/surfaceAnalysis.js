@@ -25,6 +25,7 @@ import {
 } from "./analysis/objectiveAnalysis.js";
 import { analyzeKinematicContours } from "./analysis/kinematicContours.js";
 import { resolveRenderLevels } from "./contour/contourLevels.js";
+import { getElementLevels } from "../utils/colormaps.js";
 
 export { SURFACE_CONTOUR_CONFIGS };
 
@@ -125,7 +126,8 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
     }
 
     const padding = typeof options.padding === "number" ? options.padding : 1.0;
-    const { x, y, dDeg, bounds, rawBounds } = computeDomain(points, padding, 0.5, options.regionBounds || options.clipBounds);
+    const gridSpacing = typeof options.dDeg === "number" ? options.dDeg : (isPrecip ? 0.25 : 0.5);
+    const { x, y, dDeg, bounds, rawBounds } = computeDomain(points, padding, gridSpacing, options.regionBounds || options.clipBounds);
     if (x.length < 2 || y.length < 2) {
       console.warn(`[SurfaceAnalysis] Grid resolution too small (${x.length}x${y.length}) for ${cfg.name} contour calculation`);
       return null;
@@ -135,7 +137,11 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
     const maxDistance = typeof options.maxDistance === "number"
       ? options.maxDistance
       : (options.maxDistance === false || options.maxDistance === null ? null : defaultMaxDist);
-    const interpolated = interpolateAndSmoothGrid(points, values, x, y, 1, 0.45, maxDistance);
+    // Precipitation cores are localized: skip 9-point grid smoothing so peaks are not
+    // smeared or spatially shifted relative to reporting stations.
+    const smoothIter = isPrecip ? 0 : 1;
+    const smoothWeight = isPrecip ? 0 : 0.45;
+    const interpolated = interpolateAndSmoothGrid(points, values, x, y, smoothIter, smoothWeight, maxDistance);
     if (!interpolated) {
       console.warn(`[SurfaceAnalysis] Grid interpolation failed for ${cfg.name}`);
       return null;
@@ -143,7 +149,7 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
 
     const { minV, maxV } = computeValueRange(values);
     const customLevels = resolveRenderLevels(options);
-    const levels = customLevels || cfg.getLevels(minV, maxV);
+    const levels = customLevels || (isPrecip ? getElementLevels(cfg.element, minV, maxV, colormap) : cfg.getLevels(minV, maxV));
     const boldValues = options.boldValues || cfg.boldValues || [];
 
     const { lines, fills, levels: actualLevels } = tagLinesAndFills(
@@ -152,7 +158,7 @@ export function analyzeAndRenderSurfaceContours(map, stationsGeoJSON, rawElement
       y,
       levels,
       cfg.element,
-      cfg.colormap,
+      colormap,
       boldValues,
       false,
       values,

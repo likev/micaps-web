@@ -410,6 +410,11 @@ export function handleConfigAction(map, layerId, value, layer, winObj) {
           if (!canonical.config) canonical.config = {};
           canonical.config.palettePath = null;
         }
+        const isDerivedObsGrid =
+          layer.model === "UPPER_AIR" ||
+          layer.model === "SURFACE" ||
+          layer.model === "SURFACE_ANALYSIS" ||
+          (effId && (String(effId).startsWith("contour-sounding-") || String(effId).startsWith("contour-surface-")));
         if (layer.type === "contour" && layer.gridData) {
           renderContourLayers(map, getEffectiveGrid(layer, winObj), elem, {
             ...layer.config,
@@ -423,7 +428,7 @@ export function handleConfigAction(map, layerId, value, layer, winObj) {
             lineWidth: layer.config?.lineWidth,
             boldValues: layer.config?.boldValues,
             boldLineWidth: layer.config?.boldLineWidth,
-            smooth: layer.config?.smooth,
+            smooth: isDerivedObsGrid ? false : layer.config?.smooth,
             smoothIterations: layer.config?.smoothIterations,
             labelSize: layer.config?.labelSize,
             viewportBounds: map && typeof map.getBounds === "function" ? map.getBounds().toArray() : null,
@@ -519,7 +524,7 @@ export function handleConfigAction(map, layerId, value, layer, winObj) {
                     lineWidth: layer.config?.lineWidth,
                     boldValues: layer.config?.boldValues,
                     boldLineWidth: layer.config?.boldLineWidth,
-                    smooth: layer.config?.smooth,
+                    smooth: (isSurface || isUpper) ? false : layer.config?.smooth,
                     smoothIterations: layer.config?.smoothIterations,
                     labelSize: layer.config?.labelSize,
                     viewportBounds: map && typeof map.getBounds === "function" ? map.getBounds().toArray() : null,

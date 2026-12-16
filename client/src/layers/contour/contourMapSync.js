@@ -371,7 +371,8 @@ export function renderContourLayers(map, gridData, element = "TMP", options = {}
 
   const { zMin, zMax } = computeGridStats(gridData);
   let levels = resolveRenderLevels(options) || getElementLevels(element, zMin, zMax, options.colormap);
-  if (isRainElement(element) || isRainElement(options.colormap)) {
+  const isRain = isRainElement(element) || isRainElement(options.colormap);
+  if (isRain) {
     levels = levels.map((l) => (l < 0.1 ? 0.1 : l));
     levels = Array.from(new Set(levels)).sort((a, b) => a - b);
     if (levels.length < 2) levels = [0.1, 1, 10, 25, 50, 100, 250];
@@ -380,12 +381,14 @@ export function renderContourLayers(map, gridData, element = "TMP", options = {}
   let isobandFC = options.preserveIsobands ? null : { type: "FeatureCollection", features: [] };
   if (!options.preserveIsobands && isVisible && showFill && !showRaster) {
     try {
-      const features = griddata.contourf(Z, { x, y, levels });
+      const features = griddata.contourf(Z, { x, y, levels, extend: isRain ? "max" : "none" });
       if (Array.isArray(features)) {
         for (const feature of features) {
           if (feature.properties && feature.properties.level) {
-            const midVal = (feature.properties.level[0] + feature.properties.level[1]) / 2;
-            feature.properties.fillColor = getHexColor(midVal, element, options.colormap, gridData.stats?.min, gridData.stats?.max);
+            const sampleVal = isRain
+              ? feature.properties.level[0]
+              : (feature.properties.level[0] + feature.properties.level[1]) / 2;
+            feature.properties.fillColor = getHexColor(sampleVal, element, options.colormap, gridData.stats?.min, gridData.stats?.max);
           }
         }
         isobandFC.features = features;
