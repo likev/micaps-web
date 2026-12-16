@@ -2950,9 +2950,17 @@
       togglePlayback();
     } else if (isLeft) {
       e.preventDefault();
+      if (playback.isPlaying) {
+        playback.isPlaying = false;
+        app.isPlaying = false;
+      }
       await stepTimelineDelta(-1);
     } else if (isRight) {
       e.preventDefault();
+      if (playback.isPlaying) {
+        playback.isPlaying = false;
+        app.isPlaying = false;
+      }
       await stepTimelineDelta(1);
     } else if (isUp) {
       e.preventDefault();

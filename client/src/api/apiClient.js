@@ -157,10 +157,36 @@ export function getCacheStats() {
   };
 }
 
+function makeAbortError() {
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(makeAbortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(makeAbortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function fetchJson(endpoint, params = {}, options = {}) {
   const url = buildUrl(endpoint, params);
   const bypassCache = Boolean(options.bypassCache);
   const ttl = typeof options.ttl === "number" ? options.ttl : currentCacheTTLMs;
+  const signal = options?.signal;
 
   if (!bypassCache) {
     const cached = getCachedEntry(url);
@@ -168,10 +194,16 @@ export async function fetchJson(endpoint, params = {}, options = {}) {
       return cloneJson(cached.data);
     }
 
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+
     if (inflightRequests.has(url)) {
-      const pendingData = await inflightRequests.get(url);
+      const pendingData = await raceWithAbort(inflightRequests.get(url), signal);
       return cloneJson(pendingData);
     }
+  } else if (signal?.aborted) {
+    throw makeAbortError();
   }
 
   const fetchPromise = (async () => {
@@ -181,8 +213,8 @@ export async function fetchJson(endpoint, params = {}, options = {}) {
           Accept: "application/json",
         },
       };
-      if (options?.signal) {
-        fetchOpts.signal = options.signal;
+      if (signal) {
+        fetchOpts.signal = signal;
       }
       const resp = await fetch(url, fetchOpts);
 
@@ -203,11 +235,13 @@ export async function fetchJson(endpoint, params = {}, options = {}) {
       }
       return cloneJson(data);
     } finally {
-      inflightRequests.delete(url);
+      if (inflightRequests.get(url) === fetchPromise) {
+        inflightRequests.delete(url);
+      }
     }
   })();
 
-  if (!bypassCache) {
+  if (!bypassCache && !signal) {
     inflightRequests.set(url, fetchPromise);
   }
 
@@ -218,6 +252,7 @@ export async function fetchBinary(endpoint, params = {}, options = {}) {
   const url = buildUrl(endpoint, params);
   const bypassCache = Boolean(options.bypassCache);
   const ttl = typeof options.ttl === "number" ? options.ttl : currentCacheTTLMs;
+  const signal = options?.signal;
 
   if (!bypassCache) {
     const cached = getCachedEntry(url);
@@ -225,19 +260,29 @@ export async function fetchBinary(endpoint, params = {}, options = {}) {
       return cached.data.slice(0);
     }
 
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+
     if (inflightRequests.has(url)) {
-      const buf = await inflightRequests.get(url);
+      const buf = await raceWithAbort(inflightRequests.get(url), signal);
       return buf instanceof ArrayBuffer ? buf.slice(0) : buf;
     }
+  } else if (signal?.aborted) {
+    throw makeAbortError();
   }
 
   const fetchPromise = (async () => {
     try {
-      const resp = await fetch(url, {
+      const fetchOpts = {
         headers: {
           Accept: "application/octet-stream",
         },
-      });
+      };
+      if (signal) {
+        fetchOpts.signal = signal;
+      }
+      const resp = await fetch(url, fetchOpts);
 
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} fetching binary ${url}: ${resp.statusText}`);
@@ -256,11 +301,13 @@ export async function fetchBinary(endpoint, params = {}, options = {}) {
       }
       return buf;
     } finally {
-      inflightRequests.delete(url);
+      if (inflightRequests.get(url) === fetchPromise) {
+        inflightRequests.delete(url);
+      }
     }
   })();
 
-  if (!bypassCache) {
+  if (!bypassCache && !signal) {
     inflightRequests.set(url, fetchPromise);
   }
 

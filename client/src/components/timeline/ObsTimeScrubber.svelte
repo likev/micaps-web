@@ -270,6 +270,7 @@
       return;
     }
     e.preventDefault();
+    e.stopPropagation();
     emitSelect(nextIdx, true);
   }
 

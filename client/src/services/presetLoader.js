@@ -730,6 +730,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           isLevelChange,
           strictPeriod,
           preserveStep,
+          skipPrefetch: true,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
           colormap: resolveColormap(group, render, targetLevel) || (layer.colormap && !String(layer.colormap).startsWith("palette:") ? layer.colormap : null),

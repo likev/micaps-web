@@ -23,6 +23,69 @@ import { resolveLayerTime, parseTimestamp, parseOffset, getReferenceNowMs } from
 import { buildLayerLightingOptions } from "./lightingController.js";
 import { getCompensatedGridView } from "../utils/solarLighting.js";
 
+// Per-(window, layer) AbortControllers so rapid keyboard/timeline stepping
+// cancels superseded in-flight grid fetches instead of saturating connections.
+const inflightGridControllers = new Map();
+
+function isAbortError(err) {
+  return Boolean(err && (err.name === "AbortError" || err.code === 20));
+}
+
+/**
+ * Decodes a 32-byte little-endian header + raw Float32Array payload returned
+ * by `/api/data/grid/binary` into the standard `gridData` shape.
+ */
+export function decodeBinaryGridResponse(arrayBuffer) {
+  if (!(arrayBuffer instanceof ArrayBuffer) || arrayBuffer.byteLength < 32) {
+    return null;
+  }
+  const view = new DataView(arrayBuffer);
+  const start_lon = view.getFloat32(0, true);
+  const end_lon = view.getFloat32(4, true);
+  const start_lat = view.getFloat32(8, true);
+  const end_lat = view.getFloat32(12, true);
+  const n_lon = view.getInt32(16, true);
+  const n_lat = view.getInt32(20, true);
+  const min = view.getFloat32(24, true);
+  const max = view.getFloat32(28, true);
+  if (
+    n_lon > 0 &&
+    n_lat > 0 &&
+    n_lon <= 5000 &&
+    n_lat <= 5000 &&
+    arrayBuffer.byteLength >= 32 + n_lon * n_lat * 4
+  ) {
+    const expectedValues = n_lon * n_lat;
+    const values = new Float32Array(arrayBuffer, 32, expectedValues);
+    const d_lon = n_lon > 1 ? (end_lon - start_lon) / (n_lon - 1) : 0;
+    const d_lat = n_lat > 1 ? (end_lat - start_lat) / (n_lat - 1) : 0;
+    return {
+      header: {
+        start_lon,
+        end_lon,
+        start_lat,
+        end_lat,
+        d_lon,
+        d_lat,
+        n_lon,
+        n_lat,
+      },
+      values,
+      stats: { min, max },
+    };
+  }
+  // Graceful fallback when a proxy or test mock returns a JSON GridResponse on `/api/data/grid/binary`
+  if (view.getUint8(0) === 0x7b /* '{' */ && typeof TextDecoder !== "undefined") {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(arrayBuffer));
+      if (parsed && parsed.header && (parsed.values || (parsed.u && parsed.v))) {
+        return parsed;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 /**
  * Resolve a contour's stroke color across a timeline reload.
  *
@@ -724,6 +787,19 @@ export async function loadWeatherField(map, model, element, level, period, custo
     return;
   }
 
+  const abortKey = win?.id ? `${win.id}::${layerId}` : `global::${layerId}`;
+  const prevController = inflightGridControllers.get(abortKey);
+  if (prevController) {
+    try {
+      prevController.abort();
+    } catch {}
+  }
+  const fetchController = typeof AbortController !== "undefined" ? new AbortController() : null;
+  if (fetchController) {
+    inflightGridControllers.set(abortKey, fetchController);
+  }
+  const fetchOpts = fetchController ? { signal: fetchController.signal } : {};
+
   try {
     let gridData;
     if (isVortDiv) {
@@ -733,7 +809,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
         if (!isStrictSplitPeriod && win?.windGridData && (win.level === level || !level) && win.windGridData.u && win.windGridData.v) {
           windData = win.windGridData;
         } else {
-          windData = await fetchGridData(dataPath, file);
+          windData = await fetchGridData(dataPath, file, null, fetchOpts);
           if (win) setCachedWindGrid(win, cacheKey, windData);
         }
       }
@@ -746,7 +822,21 @@ export async function loadWeatherField(map, model, element, level, period, custo
         outputSmoothIterations: smoothIterations,
       });
     } else {
-      gridData = await fetchGridData(path, file, targetLevel);
+      const preferBinaryRaster = !isWind && showRaster && !showFill && !showLine && isKnownObsModel;
+      if (preferBinaryRaster) {
+        try {
+          const binBuffer = await fetchGridBinaryStream(path, file, targetLevel, fetchOpts);
+          gridData = decodeBinaryGridResponse(binBuffer);
+        } catch (binErr) {
+          if (isAbortError(binErr) || fetchController?.signal?.aborted) {
+            throw binErr;
+          }
+          gridData = null;
+        }
+      }
+      if (!gridData) {
+        gridData = await fetchGridData(path, file, targetLevel, fetchOpts);
+      }
       if (isWind) {
         const cacheKey = hasLevel ? `${model}/WIND/${level}/${file}` : `${model}/WIND/${file}`;
         if (win) setCachedWindGrid(win, cacheKey, gridData);
@@ -997,7 +1087,7 @@ export async function loadWeatherField(map, model, element, level, period, custo
       if (gridData && (gridData.values || (gridData.u && gridData.v))) {
         renderGridRaster(map, gridData, element, colormap, rasterOpts);
       } else {
-        const binBuffer = await fetchGridBinaryStream(path, file, targetLevel);
+        const binBuffer = await fetchGridBinaryStream(path, file, targetLevel, fetchOpts);
         renderBinaryRaster(map, binBuffer, element, colormap, rasterOpts);
       }
     }
@@ -1033,11 +1123,14 @@ export async function loadWeatherField(map, model, element, level, period, custo
       removeLegend(layerId || element, win);
     }
 
-    if (win) {
+    if (win && !customOptions?.skipPrefetch) {
       const prefetchOpts = win.prefetchDirections ? { directions: win.prefetchDirections } : {};
       schedulePrefetch(win, 150, prefetchOpts);
     }
   } catch (err) {
+    if (isAbortError(err) || fetchController?.signal?.aborted) {
+      return;
+    }
     if (win && expectedSeq !== null && expectedSeq !== undefined && win.loadSeq !== expectedSeq) {
       return;
     }
@@ -1066,5 +1159,9 @@ export async function loadWeatherField(map, model, element, level, period, custo
     }
     console.error(`[Bootstrap] Field load failed for ${path}/${file}:`, err);
     showErrorToast(`Failed to load ${element}${hasLevel ? ` ${level}hPa` : ""}: ${err.message || err}`);
+  } finally {
+    if (fetchController && inflightGridControllers.get(abortKey) === fetchController) {
+      inflightGridControllers.delete(abortKey);
+    }
   }
 }
