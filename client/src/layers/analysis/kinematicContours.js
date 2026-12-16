@@ -138,25 +138,6 @@ export function analyzeKinematicContours({
       }
     }
 
-    const { lines, fills, levels: actualLevels } = tagLinesAndFills(
-      filledValues,
-      x,
-      y,
-      levels,
-      cfg.element,
-      cfg.colormap,
-      boldValues,
-      isSounding,
-      filledValues,
-      Boolean(customLevels)
-    );
-
-    const clipBBox = options.clipBounds || [x[0], y[0], x[x.length - 1], y[y.length - 1]];
-    const clippedLines = clipLineFeatures(lines, clipBBox);
-
-    const isolineFC = { type: "FeatureCollection", features: clippedLines };
-    const isobandFC = { type: "FeatureCollection", features: fills || [] };
-
     const numLvl = isSounding ? (Number(level) || 500) : null;
     const parentId = options.derivedFrom;
     const isDefaultParent = !parentId || parentId === "surface-obs" || parentId === "station-surface" || parentId === "surface" || parentId === "default";
@@ -171,12 +152,32 @@ export function analyzeKinematicContours({
     const palettePath = options.palettePath || cfg.palettePath || null;
     const colormap = options.colormap || (palettePath ? `palette:${layerId}` : (cfg.colormap || cfg.element));
 
+    const { lines, fills, levels: actualLevels } = tagLinesAndFills(
+      filledValues,
+      x,
+      y,
+      levels,
+      cfg.element,
+      colormap,
+      boldValues,
+      isSounding,
+      filledValues,
+      Boolean(customLevels)
+    );
+
+    const clipBBox = options.clipBounds || [x[0], y[0], x[x.length - 1], y[y.length - 1]];
+    const clippedLines = clipLineFeatures(lines, clipBBox);
+
+    const isolineFC = { type: "FeatureCollection", features: clippedLines };
+    const isobandFC = { type: "FeatureCollection", features: fills || [] };
+
     const renderOptions = {
       layerId,
       showFill,
       showLine,
       visible: options.visible !== false,
       lineColor,
+      opacity: options.opacity,
       lineWidth: options.lineWidth || 2.0,
       boldLineWidth: options.boldLineWidth || 4.0,
       boldValues,

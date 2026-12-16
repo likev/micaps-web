@@ -3,7 +3,7 @@ import * as griddata from "griddata";
 import { renderCustomContourGeoJSON, isFeatureBold } from "../contourLayer.js";
 import { addOrUpdateLayer } from "../../ui/layerControl.js";
 import { smoothGrid2D } from "../../utils/smoothContour.js";
-import { getHexColor, isRainElement } from "../../utils/colormaps.js";
+import { getHexColor, isDiscreteCategoricalElement, resolveContourExtend } from "../../utils/colormaps.js";
 import { formatContourLabel } from "../../utils/formatters.js";
 import { clipLevelsToRange } from "../contour/contourLevels.js";
 
@@ -230,16 +230,17 @@ export function tagLinesAndFills(interpolated, x, y, levels, element, colormap, 
   }
 
   let fills = [];
-  const isRain = isRainElement(element) || isRainElement(colormap);
+  const isDiscreteCat = isDiscreteCategoricalElement(element, colormap);
+  const extendMode = resolveContourExtend(element, colormap);
   try {
     fills = griddata.contourf(
       { data: interpolated, rows: y.length, cols: x.length },
-      { x, y, levels: actualLevels, extend: isRain ? "max" : "none" }
+      { x, y, levels: actualLevels, extend: extendMode }
     ) || [];
     if (Array.isArray(fills)) {
       for (const feature of fills) {
         if (feature.properties && feature.properties.level) {
-          const sampleVal = isRain
+          const sampleVal = isDiscreteCat
             ? feature.properties.level[0]
             : (feature.properties.level[0] + feature.properties.level[1]) / 2;
           feature.properties.fillColor = getHexColor(sampleVal, element, colormap);

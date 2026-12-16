@@ -170,7 +170,7 @@ export function analyzeAndRenderSoundingElementContour(map, stationsGeoJSON, lev
     const isCustomLevels = Boolean(resolveRenderLevels(options));
     const result = calculateFieldContours(stationsGeoJSON, cfg.extract, {
       element: cfg.element,
-      colormap: cfg.colormap || undefined,
+      colormap: colormap || cfg.colormap || undefined,
       levels: isCustomLevels ? resolveRenderLevels(options) : cfg.getLevels(numLevel, -100, 100000),
       isCustomLevels,
       padding: options.padding,

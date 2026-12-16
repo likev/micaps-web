@@ -1,6 +1,6 @@
 // contourMapSync.js - MapLibre GeoJSON layer synchronization, raster cleanup, and layer lifecycle management
 import * as griddata from "griddata";
-import { getElementLevels, getHexColor, isRainElement } from "../../utils/colormaps.js";
+import { getElementLevels, getHexColor, isRainElement, isDiscreteCategoricalElement, resolveContourExtend } from "../../utils/colormaps.js";
 import { removeRasterLayer } from "../rasterLayer.js";
 import { smoothGrid2D } from "../../utils/smoothContour.js";
 import { formatContourLabel } from "../../utils/formatters.js";
@@ -372,6 +372,8 @@ export function renderContourLayers(map, gridData, element = "TMP", options = {}
   const { zMin, zMax } = computeGridStats(gridData);
   let levels = resolveRenderLevels(options) || getElementLevels(element, zMin, zMax, options.colormap);
   const isRain = isRainElement(element) || isRainElement(options.colormap);
+  const isDiscreteCat = isDiscreteCategoricalElement(element, options.colormap);
+  const extendMode = resolveContourExtend(element, options.colormap);
   if (isRain) {
     levels = levels.map((l) => (l < 0.1 ? 0.1 : l));
     levels = Array.from(new Set(levels)).sort((a, b) => a - b);
@@ -381,11 +383,11 @@ export function renderContourLayers(map, gridData, element = "TMP", options = {}
   let isobandFC = options.preserveIsobands ? null : { type: "FeatureCollection", features: [] };
   if (!options.preserveIsobands && isVisible && showFill && !showRaster) {
     try {
-      const features = griddata.contourf(Z, { x, y, levels, extend: isRain ? "max" : "none" });
+      const features = griddata.contourf(Z, { x, y, levels, extend: extendMode });
       if (Array.isArray(features)) {
         for (const feature of features) {
           if (feature.properties && feature.properties.level) {
-            const sampleVal = isRain
+            const sampleVal = isDiscreteCat
               ? feature.properties.level[0]
               : (feature.properties.level[0] + feature.properties.level[1]) / 2;
             feature.properties.fillColor = getHexColor(sampleVal, element, options.colormap, gridData.stats?.min, gridData.stats?.max);

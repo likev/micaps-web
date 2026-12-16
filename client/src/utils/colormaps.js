@@ -459,6 +459,55 @@ export {
   getDisabledPeriodsForRain,
 } from "./rain12.js";
 
+export function isDiscreteCategoricalElement(element, colormap = null) {
+  if (isRainElement(element) || isRainElement(colormap)) return true;
+  const check = (name) => {
+    if (!name || typeof name !== "string") return false;
+    const up = name.toUpperCase();
+    return (
+      up === "RADAR" || up.includes("RADAR") || up === "DBZ" || up.includes("DBZ") ||
+      up.includes("MCR") || up.includes("TDMOSAIC") || up.includes("REFLECTIVITY") || up.includes("REF_FST") ||
+      up.includes("QPE") || up.includes("QPF") ||
+      up === "PRECIP_TYPE" || up.includes("PRECIP_TYPE") || up.includes("PRECIPITATION_TYPE") ||
+      up === "HAZARDS" || up.includes("HAZARD")
+    );
+  };
+  return check(element) || check(colormap);
+}
+
+/**
+ * Resolve `griddata.contourf` extend mode so extrema outside outermost contour levels
+ * never turn into hollow holes:
+ * - One-sided thresholded fields (rain, RH>=50, wind>=4, radar, CAPE, DTD, etc.) use `"max"`
+ *   so sub-threshold regions stay transparent while high cores are filled.
+ * - Full-range / bipolar fields (TMP, TD, HGT, SLP, VOR, DIV, T_VAR, SLP_VAR, etc.) use `"both"`.
+ */
+export function resolveContourExtend(element = "", colormap = null) {
+  if (isRainElement(element) || isRainElement(colormap)) return "max";
+  const el = String(element || "").toUpperCase();
+  const cm = typeof colormap === "string" ? colormap.toUpperCase() : "";
+  const combined = `${el} ${cm}`;
+  if (
+    el === "RH" || cm.includes("RH") ||
+    el === "WIND" || cm.includes("WIND") || el === "WSPD" || el === "SHEAR" ||
+    el === "DTD" || cm.includes("DTD") ||
+    el === "VIS" || el.includes("VISIB") ||
+    combined.includes("RADAR") || combined.includes("DBZ") || combined.includes("MCR") ||
+    combined.includes("TDMOSAIC") || combined.includes("REFLECTIVITY") || combined.includes("REF_FST") ||
+    combined.includes("ECHO_TOP") || combined.includes("MTOP") ||
+    combined.includes("VIL") || combined.includes("MVIL") ||
+    combined.includes("QPE") || combined.includes("QPF") ||
+    combined.includes("CAPE") || combined.includes("DCAPE") || combined.includes("CIN") ||
+    combined.includes("HELICITY") || combined.includes("K_INDEX") || combined.includes("SWEAT") ||
+    el === "TT" || combined.includes("PROB") || combined.includes("VARIANCE") ||
+    combined.includes("PRECIP_TYPE") || combined.includes("PRECIPITATION_TYPE") ||
+    combined.includes("HAZARD") || combined.includes("TCWV")
+  ) {
+    return "max";
+  }
+  return "both";
+}
+
 export function getColormap(reference = null, element = "TMP") {
   if (Array.isArray(reference)) return reference;
 
@@ -582,6 +631,34 @@ export function createColorResolver(element = "TMP", colormap = null, zMin = und
       for (let i = effLen - 1; i >= 0; i--) {
         if (val >= effStops[i].val) {
           chosen = effStops[i].color;
+          break;
+        }
+      }
+      out[offset] = chosen[0];
+      out[offset + 1] = chosen[1];
+      out[offset + 2] = chosen[2];
+      out[offset + 3] = chosen[3];
+      return out;
+    };
+  }
+
+  // Discrete multi-hue categorical scales (RADAR/dBZ, QPE/QPF, PRECIP_TYPE, HAZARDS):
+  // step-lookup exact category colors without blending adjacent hues.
+  if (isDiscreteCategoricalElement(element, colormap)) {
+    return (val, out = new Uint8ClampedArray(4), offset = 0) => {
+      if (val < palMin) {
+        const c = palette[0].color;
+        if (c[3] === 0) {
+          out[offset] = 0; out[offset + 1] = 0; out[offset + 2] = 0; out[offset + 3] = 0;
+          return out;
+        }
+        out[offset] = c[0]; out[offset + 1] = c[1]; out[offset + 2] = c[2]; out[offset + 3] = c[3];
+        return out;
+      }
+      let chosen = palette[0].color;
+      for (let i = palLen - 1; i >= 0; i--) {
+        if (val >= palette[i].val) {
+          chosen = palette[i].color;
           break;
         }
       }
@@ -938,11 +1015,17 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
 
     const span = maxVal - minVal;
 
+    const formatBandColor = (c) => (
+      c[3] !== undefined && c[3] === 0
+        ? `rgba(${c[0]},${c[1]},${c[2]},0)`
+        : `rgb(${c.slice(0, 3).join(",")})`
+    );
+
     for (let i = 0; i < N; i++) {
       const s = uniqueStops[i];
       let pct = span > 0 ? ((s.val - minVal) / span) * 100 : (i / (N - 1)) * 100;
       pct = Math.max(0, Math.min(100, Math.round(pct * 100) / 100));
-      const cStr = `rgb(${s.color.slice(0, 3).join(",")})`;
+      const cStr = formatBandColor(s.color);
       const isFirst = i === 0;
       const isLast = i === N - 1;
       const label = `${formatTickVal(s.val)}${isLast && unit ? ` ${unit}` : ""}`.trim();
@@ -963,7 +1046,7 @@ export function getPaletteBandsAndTicks(palette, element = "TMP", options = {}) 
       const endPct = ticks[i + 1].percent;
       if (endPct > startPct) {
         const s = uniqueStops[i];
-        const cStr = `rgb(${s.color.slice(0, 3).join(",")})`;
+        const cStr = formatBandColor(s.color);
         bands.push({
           startVal: uniqueStops[i].val,
           endVal: uniqueStops[i + 1].val,
