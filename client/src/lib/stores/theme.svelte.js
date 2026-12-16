@@ -81,14 +81,15 @@ export function setGlobalTheme(theme) {
   for (const [winId, map] of entries) {
     if (map) {
       try {
-        setBasemapScheme(map, theme);
+        setBasemapScheme(map, normTheme);
       } catch {
         try {
-          applyBasemapScheme(map, theme);
-          updateGraticuleScheme(map, theme);
+          applyBasemapScheme(map, normTheme);
+          updateGraticuleScheme(map, normTheme);
+          map.__basemapScheme = normTheme;
           const stState = getState(map);
           if (stState && stState.config) {
-            stState.config.__themeId = theme;
+            stState.config.__themeId = normTheme;
             drawStationCanvas(map);
           }
         } catch (err) {
@@ -101,7 +102,7 @@ export function setGlobalTheme(theme) {
   // 5. Notify window
   if (typeof window !== "undefined") {
     try {
-      window.dispatchEvent(new CustomEvent("micaps:theme-change", { detail: { theme } }));
+      window.dispatchEvent(new CustomEvent("micaps:theme-change", { detail: { theme: normTheme } }));
     } catch {}
   }
 }

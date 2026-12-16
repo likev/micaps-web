@@ -31,9 +31,29 @@ import { triggerRasterOverlay } from "../ui/layerActions.js";
 import { updateLegend } from "../ui/legend.js";
 import { filterObsFilesByStep, getObsTreeLimit, estimateCadenceMinutes, MAX_OVERLAY_HOLD_AGE_MINUTES } from "../ui/timeline/timelineMath.js";
 import { getGlobalLocale, localizeEntityName } from "../lib/stores/i18nCore.js";
+import { rewriteLayerModel } from "../lib/stores/tabsCore.js";
 
-export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility = false } = {}) {
+function canonicalCycleKey(cycle) {
+  const digits = String(cycle || "").replace(/\D/g, "");
+  if (digits.length >= 10) return digits.slice(2, 10);
+  if (digits.length >= 8) return digits.slice(0, 8);
+  return digits;
+}
+
+function findMatchingCycle(cycles, targetCycle) {
+  if (!Array.isArray(cycles) || cycles.length === 0 || !targetCycle) return null;
+  if (cycles.includes(targetCycle)) return targetCycle;
+  const targetKey = canonicalCycleKey(targetCycle);
+  if (!targetKey) return null;
+  return cycles.find((c) => canonicalCycleKey(c) === targetKey) || null;
+}
+
+export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility = false, skipSnapshot = false } = {}) {
   if (!map) return;
+  if (skipSnapshot && win) {
+    win.layerSnapshots = null;
+    win.derivedContourSnapshots = null;
+  }
   // Snapshot visibility/config before wiping so every clear path (preset reload,
   // init-cycle change, catalog load, level change) can restore operator state.
   // Only snapshot once per cycle — changeVerticalLevel pre-snapshots before
@@ -43,7 +63,7 @@ export function clearAllWeatherLayersFromMap(map, win = null, { resetVisibility 
   // but reset all layers to visible so previously-hidden layers come back on reload.
   // resetVisibility=false (default): level change / init-cycle change — preserve
   // exact visible state so operator-hidden layers stay hidden across level steps.
-  if (win && !win.layerSnapshots) {
+  if (win && !skipSnapshot && !win.layerSnapshots) {
     try {
       const prev = getLayersForWindow(win);
       if (prev && prev.length > 0) {
@@ -169,6 +189,8 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
   const strictPeriod = Boolean(options?.strictPeriod);
   const preserveStep = Boolean(options?.preserveStep);
   const preserveVisibility = Boolean(options?.preserveVisibility);
+  const preserveCycle = Boolean(options?.preserveCycle);
+  const skipSnapshot = Boolean(options?.skipSnapshot);
   const isReload = Boolean(options?.isReload);
   const isOverlayGroup = Boolean(group.isOverlay || isOverlayAdd);
   if (!Array.isArray(group.layers) && group?.id) {
@@ -187,16 +209,40 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     // Self-heal: if a base preset layer was ✕-removed from this window copy,
     // restore it from the pristine global definition so fresh Load Data always
     // iterates the full preset (eye-hide is handled via resetVisibility below).
+    // Respect model-swapped split-model windows so ECMWF_HR is never re-injected
+    // on top of CMA_GFS / CMA_MESO / BEIJING_MR panes.
     try {
       const pristine = PRESET_GROUPS?.find((g) => g.id === group.id);
       if (pristine && Array.isArray(pristine.layers)) {
+        const winModel = win?.model || null;
         for (const pl of pristine.layers) {
           if (pl?.derivedFrom) continue;
+          const plIsObs = Boolean(
+            pl?.isObservation ||
+            pl?.model === "SURFACE" ||
+            pl?.model === "UPPER_AIR" ||
+            pl?.model === "SATELLITE" ||
+            pl?.model === "SWAN_PRODUCT"
+          );
           const exists = group.layers.some(
-            (l) => (pl.id && l.id === pl.id) || (l.model === pl.model && l.element === pl.element)
+            (l) =>
+              (pl.id && l.id === pl.id) ||
+              (l.model === pl.model && l.element === pl.element) ||
+              (
+                !plIsObs &&
+                winModel &&
+                l.model === winModel &&
+                l.element === pl.element &&
+                l.type === pl.type &&
+                (pl.level == null || l.level == null || String(l.level) === String(pl.level))
+              )
           );
           if (!exists) {
-            group.layers.push(JSON.parse(JSON.stringify(pl)));
+            const restored = JSON.parse(JSON.stringify(pl));
+            if (!plIsObs && winModel && restored.model && restored.model !== winModel) {
+              rewriteLayerModel(restored, winModel);
+            }
+            group.layers.push(restored);
           }
         }
       }
@@ -206,7 +252,9 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
     map._micapsWindow = win;
   }
   if (!isTimeStep && !isOverlayAdd) {
-    if (preserveVisibility) {
+    if (skipSnapshot) {
+      clearAllWeatherLayersFromMap(map, win, { resetVisibility: true, skipSnapshot: true });
+    } else if (preserveVisibility) {
       // Silent auto-refresh: preserve operator visibility & layer customizations
       clearAllWeatherLayersFromMap(map, win, { resetVisibility: false });
     } else {
@@ -323,7 +371,12 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
       // immediately; without this the loader could overwrite handleLoadData's
       // fresh latest with a stale cached cycles[0].
       const cycles = await resolveForecastCycles(pLayer?.model || win.model || "ECMWF_HR", pLayer?.element || win.element || "TMP", curLevel, true);
-      if (!win.forecastCycle || (cycles.length > 0 && !cycles.includes(win.forecastCycle))) {
+      const matchedCycle = findMatchingCycle(cycles, win.forecastCycle);
+      if (matchedCycle) {
+        win.forecastCycle = matchedCycle;
+      } else if (!preserveCycle && (!win.forecastCycle || cycles.length > 0)) {
+        win.forecastCycle = cycles[0];
+      } else if (!win.forecastCycle && cycles.length > 0) {
         win.forecastCycle = cycles[0];
       }
       const effectiveCycles = (cycles && win.forecastCycle && !cycles.includes(win.forecastCycle))
@@ -509,7 +562,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
             name: layer.name,
             path: obsPath,
             visible: layer.visible !== false,
-            colormap: resolveColormap(group, render, targetLevel),
+            colormap: resolveColormap(group, render, targetLevel) || (layer.colormap && !String(layer.colormap).startsWith("palette:") ? layer.colormap : null),
             file: targetFile,
             obsTime: targetFile,
           };
@@ -679,7 +732,7 @@ export async function loadPresetGroup(map, group, period = null, level = null, w
           preserveStep,
           obsFile: win?.obsTime || win?.obsFile,
           visible: layer.visible !== false,
-          colormap: resolveColormap(group, render, targetLevel),
+          colormap: resolveColormap(group, render, targetLevel) || (layer.colormap && !String(layer.colormap).startsWith("palette:") ? layer.colormap : null),
           policy: layer.policy || layer.config?.policy || render.policy || (isOverlayGroup && isObs ? "hold" : undefined),
           tolerance: layer.tolerance || layer.config?.tolerance || render.tolerance,
           offset: layer.offset || layer.config?.offset || render.offset,

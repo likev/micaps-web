@@ -798,6 +798,156 @@ export function replaceModelInPath(path, newModel) {
   return path.replace(/^[^\/]+/, newModel);
 }
 
+/**
+ * Replaces an NWP model identifier token (e.g. "ECMWF_HR" or standalone "ECMWF")
+ * with `newModel` in a single pass so repeated calls or same-model calls never
+ * duplicate suffixes like `_HR_HR_HR` or `_MESO_MESO`.
+ */
+export function replaceModelToken(text, oldModel, newModel, { caseInsensitive = false } = {}) {
+  if (typeof text !== "string" || !text || !oldModel || !newModel) return text;
+  const oldStr = String(oldModel);
+  const newStr = String(newModel);
+  if (oldStr === newStr) return text;
+
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const baseM = oldStr.replace(/_.*$/, "");
+  const tokens = [oldStr];
+  if (baseM && baseM !== oldStr && baseM.length >= 2) {
+    tokens.push(baseM);
+  }
+  const pattern = new RegExp(
+    `(?<![A-Za-z0-9_])(?:${tokens.map(escapeRe).join("|")})(?![A-Za-z0-9_])`,
+    caseInsensitive ? "gi" : "g"
+  );
+  return text.replace(pattern, (match) => {
+    if (caseInsensitive && match === match.toLowerCase()) {
+      return newStr.toLowerCase();
+    }
+    return newStr;
+  });
+}
+
+/**
+ * Rewrites a non-observation layer's model, path, id, derivedFrom, and name to `newModel`
+ * without corrupting tokens on repeated or same-model passes.
+ */
+export function rewriteLayerModel(layer, newModel) {
+  if (!layer || !newModel) return layer;
+  const isObs = Boolean(
+    layer.isObservation ||
+    layer.model === "SURFACE" ||
+    layer.model === "UPPER_AIR" ||
+    layer.path?.includes("/api/derived/SURFACE") ||
+    layer.path?.includes("/api/derived/UPPER_AIR")
+  );
+  if (isObs) return layer;
+  if (!(layer.type === "contour" || layer.type === "wind" || layer.type === "raster" || layer.model)) {
+    return layer;
+  }
+
+  const oldM = layer.model;
+  const oldId = layer.id;
+  layer.model = newModel;
+  if (typeof layer.path === "string" && layer.path.includes("/")) {
+    layer.path = replaceModelInPath(layer.path, newModel);
+  }
+  if (oldM && oldM !== newModel) {
+    if (typeof layer.id === "string") {
+      layer.id = replaceModelToken(layer.id, oldM, newModel, { caseInsensitive: true });
+    }
+    if (typeof layer.derivedFrom === "string") {
+      layer.derivedFrom = replaceModelToken(layer.derivedFrom, oldM, newModel, { caseInsensitive: true });
+    }
+    if (typeof layer.name === "string") {
+      layer.name = replaceModelToken(layer.name, oldM, newModel);
+    }
+    if (
+      typeof layer.colormap === "string" &&
+      oldId &&
+      layer.id &&
+      oldId !== layer.id &&
+      layer.colormap === `palette:${oldId}`
+    ) {
+      layer.colormap = `palette:${layer.id}`;
+    }
+  }
+  return layer;
+}
+
+const SYNCABLE_LAYER_STYLE_KEYS = [
+  "showFill",
+  "showLine",
+  "showLabels",
+  "showRaster",
+  "showWind",
+  "showBarbs",
+  "lineColor",
+  "lineWidth",
+  "boldValues",
+  "boldLineWidth",
+  "labelSize",
+  "opacity",
+  "smooth",
+  "smoothIterations",
+  "interval",
+  "levels",
+  "palettePath",
+];
+
+/**
+ * Copies live layer visual/palette customizations from a window's active layers
+ * back onto `group.layers` so split-model/split-level clones inherit the exact
+ * current palette and styling of the base window.
+ */
+export function syncLiveLayerStylesToGroup(group, liveLayers) {
+  if (!group || !Array.isArray(group.layers) || !Array.isArray(liveLayers) || liveLayers.length === 0) {
+    return;
+  }
+  for (const live of liveLayers) {
+    if (!live || live.type === "pmtiles" || String(live.id || "").startsWith("layer-pmtiles")) continue;
+    const presetLayer = group.layers.find((candidate) =>
+      (candidate?.id && live.id && candidate.id === live.id) ||
+      (
+        candidate?.model === live.model &&
+        candidate?.element === live.element &&
+        Boolean(candidate?.derivedFrom) === Boolean(live.derivedFrom) &&
+        (candidate?.level == null || live.level == null || String(candidate.level) === String(live.level))
+      )
+    );
+    if (!presetLayer) continue;
+
+    if (live.visible !== undefined) {
+      presetLayer.visible = live.visible;
+    }
+    if (live.color !== undefined) {
+      presetLayer.color = live.color;
+    }
+    if (live.config && typeof live.config === "object") {
+      if (!presetLayer.render) presetLayer.render = {};
+      if (!presetLayer.config) presetLayer.config = {};
+      for (const key of SYNCABLE_LAYER_STYLE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(live.config, key) && live.config[key] !== undefined) {
+          presetLayer.render[key] = live.config[key];
+          presetLayer.config[key] = live.config[key];
+        }
+      }
+      if (live.config.palettePath === null) {
+        if (typeof presetLayer.colormap === "string" && presetLayer.colormap.startsWith("palette:")) {
+          presetLayer.colormap = presetLayer.element || live.element;
+        }
+        if (typeof presetLayer.render.colormap === "string" && presetLayer.render.colormap.startsWith("palette:")) {
+          presetLayer.render.colormap = presetLayer.element || live.element;
+        }
+      }
+    }
+    if (typeof live.colormap === "string" && live.colormap && !live.colormap.startsWith("palette:")) {
+      presetLayer.colormap = live.colormap;
+      if (!presetLayer.render) presetLayer.render = {};
+      presetLayer.render.colormap = live.colormap;
+    }
+  }
+}
+
 export function applyAutoAllocation(tab, mode = "level", baseWin = null) {
   if (!tab || !Array.isArray(tab.windows)) return;
   tab.autoAllocation = mode;
@@ -943,41 +1093,7 @@ export function applyAutoAllocation(tab, mode = "level", baseWin = null) {
       win.obsTime = baseObsTime;
       if (win.activeGroup && Array.isArray(win.activeGroup.layers)) {
         for (const l of win.activeGroup.layers) {
-          const isObs = Boolean(
-            l?.isObservation ||
-            l?.model === "SURFACE" ||
-            l?.model === "UPPER_AIR" ||
-            l?.path?.includes("/api/derived/SURFACE") ||
-            l?.path?.includes("/api/derived/UPPER_AIR")
-          );
-          if (!isObs && l && (l.type === "contour" || l.type === "wind" || l.type === "raster" || l.model)) {
-            const oldM = l.model;
-            l.model = win.model;
-            if (typeof l.path === "string" && l.path.includes("/")) {
-              l.path = replaceModelInPath(l.path, win.model);
-            }
-            if (typeof l.id === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.id = l.id.replaceAll(oldM, win.model).replaceAll(oldM.toLowerCase(), win.model.toLowerCase());
-              if (baseM && baseM !== oldM) {
-                l.id = l.id.replaceAll(baseM, win.model).replaceAll(baseM.toLowerCase(), win.model.toLowerCase());
-              }
-            }
-            if (typeof l.derivedFrom === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.derivedFrom = l.derivedFrom.replaceAll(oldM, win.model).replaceAll(oldM.toLowerCase(), win.model.toLowerCase());
-              if (baseM && baseM !== oldM) {
-                l.derivedFrom = l.derivedFrom.replaceAll(baseM, win.model).replaceAll(baseM.toLowerCase(), win.model.toLowerCase());
-              }
-            }
-            if (typeof l.name === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.name = l.name.replaceAll(oldM, win.model);
-              if (baseM && baseM !== oldM) {
-                l.name = l.name.replaceAll(baseM, win.model);
-              }
-            }
-          }
+          rewriteLayerModel(l, win.model);
         }
         if (Array.isArray(win.activeGroup.datasetGroups)) {
           for (const dg of win.activeGroup.datasetGroups) {
@@ -989,41 +1105,7 @@ export function applyAutoAllocation(tab, mode = "level", baseWin = null) {
       }
       if (Array.isArray(win.layers)) {
         for (const l of win.layers) {
-          const isObs = Boolean(
-            l?.isObservation ||
-            l?.model === "SURFACE" ||
-            l?.model === "UPPER_AIR" ||
-            l?.path?.includes("/api/derived/SURFACE") ||
-            l?.path?.includes("/api/derived/UPPER_AIR")
-          );
-          if (!isObs && l && (l.type === "contour" || l.type === "wind" || l.type === "raster" || l.model)) {
-            const oldM = l.model;
-            l.model = win.model;
-            if (typeof l.path === "string" && l.path.includes("/")) {
-              l.path = replaceModelInPath(l.path, win.model);
-            }
-            if (typeof l.id === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.id = l.id.replaceAll(oldM, win.model).replaceAll(oldM.toLowerCase(), win.model.toLowerCase());
-              if (baseM && baseM !== oldM) {
-                l.id = l.id.replaceAll(baseM, win.model).replaceAll(baseM.toLowerCase(), win.model.toLowerCase());
-              }
-            }
-            if (typeof l.derivedFrom === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.derivedFrom = l.derivedFrom.replaceAll(oldM, win.model).replaceAll(oldM.toLowerCase(), win.model.toLowerCase());
-              if (baseM && baseM !== oldM) {
-                l.derivedFrom = l.derivedFrom.replaceAll(baseM, win.model).replaceAll(baseM.toLowerCase(), win.model.toLowerCase());
-              }
-            }
-            if (typeof l.name === "string" && oldM) {
-              const baseM = oldM.replace(/_.*$/, "");
-              l.name = l.name.replaceAll(oldM, win.model);
-              if (baseM && baseM !== oldM) {
-                l.name = l.name.replaceAll(baseM, win.model);
-              }
-            }
-          }
+          rewriteLayerModel(l, win.model);
         }
       }
     } else if (mode === "step") {

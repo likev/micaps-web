@@ -78,7 +78,12 @@ export function addGraticuleLayers(map, schemeName = null) {
     );
   };
 
-  if (map.isStyleLoaded && map.isStyleLoaded()) {
+  const styleReady = Boolean(
+    (typeof map.isStyleLoaded === "function" && map.isStyleLoaded()) ||
+    map.__styleBootLoaded ||
+    (typeof map.getStyle === "function" && Array.isArray(map.getStyle()?.layers) && map.getStyle().layers.length > 0)
+  );
+  if (styleReady) {
     doAdd();
   } else {
     map.once("load", doAdd);

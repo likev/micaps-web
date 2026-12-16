@@ -23,6 +23,25 @@ import { removeProfilerLayer } from "../layers/profilerLayer.js";
 import { removeImageLayer } from "../layers/imageLayer.js";
 import { removeLegend } from "../ui/legend.js";
 
+const LEVEL_RANGE_SENSITIVE_ELEMENTS = new Set([
+  "HGT", "GH", "GPH", "HEIGHT",
+  "TMP", "TEMP", "T", "TD", "DEWPOINT",
+  "POT", "THETA", "THETAE", "EPT",
+]);
+
+function isLevelRangeSensitiveElement(element) {
+  const el = String(element || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return LEVEL_RANGE_SENSITIVE_ELEMENTS.has(el);
+}
+
+function clearLevelSpecificBounds(cfg) {
+  if (!cfg || typeof cfg !== "object") return cfg;
+  const copy = { ...cfg };
+  delete copy.levels;
+  delete copy.interval;
+  return copy;
+}
+
 function removeFocusedGroupLiveLayers(map, win, layersToRemove = []) {
   for (const l of layersToRemove) {
     if (!l || l.type === "pmtiles" || String(l.id || "").startsWith("layer-pmtiles")) continue;
@@ -96,6 +115,12 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
     if (matched !== undefined) targetLevel = matched;
   }
 
+  const prevLevel =
+    focusedDesc?.level !== undefined && focusedDesc?.level !== null
+      ? focusedDesc.level
+      : (win?.level !== undefined && win?.level !== null ? win.level : activeGroup?.defaultLevel ?? null);
+  const levelDidChange = prevLevel !== null && String(prevLevel) !== String(targetLevel);
+
   if (win) {
     win.loadSeq = (win.loadSeq || 0) + 1;
     win.windGridData = null;
@@ -113,17 +138,22 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
   // Snapshot all window layers before level change to preserve visibility and config
   const prevLayers = getLayersForWindow(win);
   if (prevLayers && prevLayers.length > 0) {
-    win.layerSnapshots = prevLayers.map((l) => ({
-      id: l.id,
-      type: l.type,
-      model: l.model,
-      element: l.element,
-      groupId: l.groupId,
-      visible: l.visible !== false,
-      config: { ...(l.config || {}) },
-      color: l.color,
-      colormap: l.colormap,
-    }));
+    win.layerSnapshots = prevLayers.map((l) => {
+      const cfg = (levelDidChange && isLevelRangeSensitiveElement(l.element))
+        ? clearLevelSpecificBounds(l.config)
+        : { ...(l.config || {}) };
+      return {
+        id: l.id,
+        type: l.type,
+        model: l.model,
+        element: l.element,
+        groupId: l.groupId,
+        visible: l.visible !== false,
+        config: cfg,
+        color: l.color,
+        colormap: l.colormap,
+      };
+    });
   }
 
   if (activeGroup && groupHasLevel) {
@@ -146,12 +176,29 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
         element: l.element,
         level: targetLevel,
         groupId: l.groupId || focusedDesc?.id,
-        config: { ...(l.config || {}) },
+        config: (levelDidChange && isLevelRangeSensitiveElement(l.element))
+          ? clearLevelSpecificBounds(l.config)
+          : { ...(l.config || {}) },
         derivedFrom: targetStationId || l.derivedFrom,
         visible: l.visible !== false,
       }));
     if (prevContours.length > 0) {
       win.derivedContourSnapshots = prevContours;
+    } else if (Array.isArray(win.derivedContourSnapshots) && win.derivedContourSnapshots.length > 0) {
+      // Rapid consecutive level toggles can arrive after the previous load cleared
+      // live layers; remap the existing snapshot to the new targetLevel so derived
+      // HGT/TMP contours never get stranded on a stale level ID or stale bounds.
+      win.derivedContourSnapshots = win.derivedContourSnapshots.map((s) => ({
+        ...s,
+        id: s.model === "UPPER_AIR"
+          ? `contour-sounding-${(s.element || "HGT").toLowerCase()}-${targetLevel}`
+          : s.id,
+        level: targetLevel,
+        derivedFrom: (s.model === "UPPER_AIR" && targetStationId) ? targetStationId : s.derivedFrom,
+        config: (levelDidChange && isLevelRangeSensitiveElement(s.element))
+          ? clearLevelSpecificBounds(s.config)
+          : { ...(s.config || {}) },
+      }));
     }
 
     const focusedPresetLayers = [];
@@ -160,6 +207,16 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
         if (!belongsToFocused(l)) continue;
         focusedPresetLayers.push(l);
         if (l.model === "SURFACE" || l.level === 0 || l._hasLevel === false) continue;
+        if (levelDidChange && isLevelRangeSensitiveElement(l.element)) {
+          if (l.render) {
+            delete l.render.levels;
+            delete l.render.interval;
+          }
+          if (l.config) {
+            delete l.config.levels;
+            delete l.config.interval;
+          }
+        }
 
         if (l.model === "UPPER_AIR") {
           l.level = targetLevel;
@@ -215,7 +272,9 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
         isLevelChange: true,
       });
     } else {
-      await loadPresetGroup(map, activeGroup, win.period, targetLevel, win, false, currentSeq);
+      await loadPresetGroup(map, activeGroup, win.period, targetLevel, win, false, currentSeq, {
+        isLevelChange: true,
+      });
     }
     snapshotFocusedGroupState(win);
   } else if (win?.isObservation || win?.model === "UPPER_AIR") {
@@ -299,10 +358,10 @@ export async function changeVerticalLevel(map, direction, explicitLevel = null, 
     }
   }
 
-  if (win?.layerSnapshots) {
-    win.layerSnapshots = null;
-  }
-  if (win) {
+  if (win && win.loadSeq === currentSeq) {
+    if (win.layerSnapshots) {
+      win.layerSnapshots = null;
+    }
     schedulePrefetch(win);
   }
 }

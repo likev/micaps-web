@@ -5,6 +5,8 @@ import { getLayerById, addOrUpdateLayer, syncLayerControlForWindow } from "../ui
 import * as contourLayerModule from "../layers/contourLayer.js";
 import { renderContourLayers, setLayerIsobandVisibility, setLayerIsolineVisibility } from "../layers/contourLayer.js";
 import { flushContourSource } from "../layers/contour/contourMapSync.js";
+import { computeGridStats } from "../layers/contour/contourCompute.js";
+import { resolveRenderLevels, clipLevelsToRange } from "../layers/contour/contourLevels.js";
 import { renderBinaryRaster, renderGridRaster, removeRasterLayer } from "../layers/rasterLayer.js";
 import { renderWindStreamlines, stopWindAnimation, renderGridWindBarbs, removeGridWindBarbs } from "../layers/windLayer.js";
 import { fetchGridData, fetchGridBinaryStream, fetchTree } from "../api/catalogApi.js";
@@ -791,6 +793,10 @@ export async function loadWeatherField(map, model, element, level, period, custo
       }
     }
 
+    if (!savedPalettePath && typeof colormap === "string" && colormap.startsWith("palette:")) {
+      colormap = element;
+    }
+
     // Restore a previously-chosen XML palette for this layer
     if (savedPalettePath) {
       const paletteKey = `palette:${layerId}`;
@@ -798,12 +804,13 @@ export async function loadWeatherField(map, model, element, level, period, custo
       try {
         const { loadXMLPalette } = await import("../utils/paletteLoader.js");
         const { setColormaps, COLORMAPS } = await import("../utils/colormaps.js");
-        let stops = COLORMAPS[paletteKey] || COLORMAPS[pathKey];
+        // Look up by savedPalettePath first (never stale paletteKey from an earlier palette).
+        let stops = COLORMAPS[pathKey] || COLORMAPS[savedPalettePath];
         if (!stops) {
           stops = await loadXMLPalette(savedPalettePath);
         }
         if (stops) {
-          setColormaps({ ...COLORMAPS, [paletteKey]: stops, [pathKey]: stops });
+          setColormaps({ ...COLORMAPS, [paletteKey]: stops, [pathKey]: stops, [savedPalettePath]: stops });
           if (existingLayer) existingLayer.colormap = paletteKey;
           colormap = paletteKey;
         }
@@ -830,10 +837,26 @@ export async function loadWeatherField(map, model, element, level, period, custo
         ? getCompensatedGridView(gridData, lightingOpts)
         : gridData;
 
+    let effectiveInterval = interval;
+    let effectiveLevels = levels;
+    const candidateLevels = resolveRenderLevels({ interval, levels });
+    if (candidateLevels && effectiveGrid) {
+      const { zMin, zMax } = computeGridStats(effectiveGrid);
+      if (Number.isFinite(zMin) && Number.isFinite(zMax) && zMax > zMin) {
+        const inRange = clipLevelsToRange(candidateLevels, zMin, zMax);
+        if (inRange.length === 0) {
+          // Stale or wrong-level preset bounds (e.g. 500 hPa HGT 500..600 on 850/200 hPa,
+          // or 850 hPa TMP -12..30 on 200 hPa) produce 0 isolines; fall back to auto levels.
+          effectiveLevels = null;
+          effectiveInterval = null;
+        }
+      }
+    }
+
     if (!isWind && (showFill || showLine)) {
       renderContourLayers(map, effectiveGrid, element, {
         layerId,
-        levels,
+        levels: effectiveLevels,
         showFill: isVisible && showFill,
         showRaster: false,
         showLine: isVisible && showLine,
@@ -904,8 +927,8 @@ export async function loadWeatherField(map, model, element, level, period, custo
         showBarbs: false,
         smooth,
         smoothIterations,
-        interval,
-        levels,
+        interval: effectiveInterval,
+        levels: effectiveLevels,
         status: resolved.status,
         isSoftStale: resolved.status === "soft-stale",
         isHardStale: resolved.isHardStale,
@@ -945,8 +968,8 @@ export async function loadWeatherField(map, model, element, level, period, custo
           showRaster,
           smooth,
           smoothIterations,
-          interval,
-          levels,
+          interval: effectiveInterval,
+          levels: effectiveLevels,
           status: resolved.status,
           isSoftStale: resolved.status === "soft-stale",
           isHardStale: resolved.isHardStale,

@@ -58,6 +58,8 @@
     getNextWindowUid,
     shouldSkipWindowReload,
     replaceModelInPath,
+    rewriteLayerModel,
+    syncLiveLayerStylesToGroup,
     resolveContrastInitiator,
     pinContrastWindow,
     getContrastGroupInfo,
@@ -942,7 +944,7 @@
         if (!baseWin.forecastCycles && Array.isArray(tl.forecastCycles) && tl.forecastCycles.length > 0) {
           baseWin.forecastCycles = tl.forecastCycles;
         }
-        if (tl.currentInitCycle && !baseWin.forecastCycle) {
+        if (tl.currentInitCycle && !baseWin.isObservation) {
           baseWin.forecastCycle = tl.currentInitCycle;
         }
         if (tl.currentPeriodIdx !== undefined && tl.discretePeriods?.[tl.currentPeriodIdx] !== undefined) {
@@ -964,12 +966,30 @@
       groupId: baseWin.activeGroup?.id,
     } : null;
 
+    if (baseWin?.activeGroup) {
+      syncLiveLayerStylesToGroup(baseWin.activeGroup, getLayersForWindow(baseWin.id));
+    }
+
     if (mode === "model") {
       const layers = (baseWin?.activeGroup?.layers && baseWin.activeGroup.layers.length > 0)
         ? baseWin.activeGroup.layers
         : (baseWin?.layers || []);
       const elements = layers.map((l) => l.element || (l.type === "wind" ? "WIND" : null)).filter(Boolean);
       await preloadModelLevels(DEFAULT_MODELS, elements.length > 0 ? elements : ["RH", "HGT", "WIND", "TMP"]);
+      if (baseWin && !baseWin.isObservation && !baseWin.forecastCycle) {
+        const pLayer = layers.find((l) => l && (l.type === "contour" || l.type === "wind" || l.type === "raster"));
+        const baseLvl = baseWin.activeGroup?.hasLevel === false ? null : (baseWin.level ?? 500);
+        const resolvedCycles = await resolveForecastCycles(
+          pLayer?.model || baseWin.model || "ECMWF_HR",
+          pLayer?.element || baseWin.element || "TMP",
+          baseLvl,
+          false
+        ).catch(() => []);
+        if (resolvedCycles.length > 0) {
+          baseWin.forecastCycle = resolvedCycles[0];
+          baseWin.forecastCycles = [...resolvedCycles];
+        }
+      }
     }
     applyAutoAllocation(tab, mode, baseWin);
     const visible = getVisibleWindows(tab);
@@ -1026,6 +1046,13 @@
               ) {
                 if (l.model !== "SURFACE" && l.level !== 0) {
                   l.level = w.level;
+                  if (String(w.level) !== String(baseWin?.level)) {
+                    const elUp = String(l.element || "").toUpperCase();
+                    if (elUp === "HGT" || elUp === "TMP" || elUp === "TD") {
+                      if (l.render) { delete l.render.levels; delete l.render.interval; }
+                      if (l.config) { delete l.config.levels; delete l.config.interval; }
+                    }
+                  }
                 }
               }
               if (isSatelliteWindow(w) && typeof l.file === "string" && /^C\d{3}_/i.test(l.file) && w.level) {
@@ -1061,40 +1088,8 @@
           const groupCopy = JSON.parse(JSON.stringify(w.activeGroup));
           if (Array.isArray(groupCopy.layers)) {
             for (const l of groupCopy.layers) {
-              const isObs = Boolean(
-                l?.isObservation ||
-                l?.model === "SURFACE" ||
-                l?.model === "UPPER_AIR" ||
-                l?.path?.includes("/api/derived/SURFACE") ||
-                l?.path?.includes("/api/derived/UPPER_AIR")
-              );
-              if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-                const prevM = l.model;
-                l.model = w.model;
-                if (typeof l.path === "string" && l.path.includes("/")) {
-                  l.path = replaceModelInPath(l.path, w.model);
-                }
-                if (typeof l.id === "string" && prevM) {
-                  const baseM = prevM.replace(/_.*$/, "");
-                  l.id = l.id.replaceAll(prevM, w.model).replaceAll(prevM.toLowerCase(), w.model.toLowerCase());
-                  if (baseM && baseM !== prevM) {
-                    l.id = l.id.replaceAll(baseM, w.model).replaceAll(baseM.toLowerCase(), w.model.toLowerCase());
-                  }
-                }
-                if (typeof l.derivedFrom === "string" && prevM) {
-                  const baseM = prevM.replace(/_.*$/, "");
-                  l.derivedFrom = l.derivedFrom.replaceAll(prevM, w.model).replaceAll(prevM.toLowerCase(), w.model.toLowerCase());
-                  if (baseM && baseM !== prevM) {
-                    l.derivedFrom = l.derivedFrom.replaceAll(baseM, w.model).replaceAll(baseM.toLowerCase(), w.model.toLowerCase());
-                  }
-                }
-                if (typeof l.name === "string" && prevM) {
-                  const baseM = prevM.replace(/_.*$/, "");
-                  l.name = l.name.replaceAll(prevM, w.model);
-                  if (baseM && baseM !== prevM) {
-                    l.name = l.name.replaceAll(baseM, w.model);
-                  }
-                }
+              if (l && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
+                rewriteLayerModel(l, w.model);
               }
             }
           }
@@ -1107,12 +1102,16 @@
           }
           w.activeGroup = groupCopy;
           if (!shouldSkipMapReload) {
-            await loadPresetGroup(map, groupCopy, w.period, w.level, w, false, loadSeq, { strictPeriod: true }).catch((e) =>
+            await loadPresetGroup(map, groupCopy, w.period, w.level, w, false, loadSeq, {
+              strictPeriod: true,
+              preserveCycle: true,
+              skipSnapshot: w !== baseWin,
+            }).catch((e) =>
               console.error("[AutoAlloc] model failed:", e)
             );
           }
         } else if (Array.isArray(w.layers) && w.layers.length > 0) {
-          clearAllWeatherLayersFromMap(map, w);
+          clearAllWeatherLayersFromMap(map, w, { resetVisibility: true, skipSnapshot: w !== baseWin });
           for (const l of [...w.layers]) {
             const isObs = Boolean(
               l?.isObservation ||
@@ -1122,32 +1121,7 @@
               l?.path?.includes("/api/derived/UPPER_AIR")
             );
             if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-              const prevM = l.model;
-              l.model = w.model;
-              if (typeof l.path === "string" && l.path.includes("/")) {
-                l.path = replaceModelInPath(l.path, w.model);
-              }
-              if (typeof l.id === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.id = l.id.replaceAll(prevM, w.model).replaceAll(prevM.toLowerCase(), w.model.toLowerCase());
-                if (baseM && baseM !== prevM) {
-                  l.id = l.id.replaceAll(baseM, w.model).replaceAll(baseM.toLowerCase(), w.model.toLowerCase());
-                }
-              }
-              if (typeof l.derivedFrom === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.derivedFrom = l.derivedFrom.replaceAll(prevM, w.model).replaceAll(prevM.toLowerCase(), w.model.toLowerCase());
-                if (baseM && baseM !== prevM) {
-                  l.derivedFrom = l.derivedFrom.replaceAll(baseM, w.model).replaceAll(baseM.toLowerCase(), w.model.toLowerCase());
-                }
-              }
-              if (typeof l.name === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.name = l.name.replaceAll(prevM, w.model);
-                if (baseM && baseM !== prevM) {
-                  l.name = l.name.replaceAll(baseM, w.model);
-                }
-              }
+              rewriteLayerModel(l, w.model);
               const render = l.render || l.config || {};
               await loadWeatherField(map, w.model, l.element, l.level, l.period ?? w.period, {
                 ...render,
@@ -2167,6 +2141,9 @@
           if (valPayload.lineColor !== undefined) presetLayer.color = valPayload.lineColor;
           if (valPayload.palettePath !== undefined) {
             presetLayer.colormap = valPayload.palettePath ? `palette:${event.layer.id}` : (presetLayer.element || event.layer.element);
+            if (!valPayload.palettePath && typeof presetLayer.render.colormap === "string" && presetLayer.render.colormap.startsWith("palette:")) {
+              presetLayer.render.colormap = presetLayer.element || event.layer.element;
+            }
           }
         }
       }
@@ -2665,32 +2642,7 @@
             l?.path?.includes("/api/derived/UPPER_AIR")
           );
           if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-            const prevM = l.model;
-            l.model = newModel;
-            if (typeof l.path === "string" && l.path.includes("/")) {
-              l.path = replaceModelInPath(l.path, newModel);
-            }
-            if (typeof l.id === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.id = l.id.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-              if (baseM && baseM !== prevM) {
-                l.id = l.id.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-              }
-            }
-            if (typeof l.derivedFrom === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.derivedFrom = l.derivedFrom.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-              if (baseM && baseM !== prevM) {
-                l.derivedFrom = l.derivedFrom.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-              }
-            }
-            if (typeof l.name === "string" && prevM) {
-              const baseM = prevM.replace(/_.*$/, "");
-              l.name = l.name.replaceAll(prevM, newModel);
-              if (baseM && baseM !== prevM) {
-                l.name = l.name.replaceAll(baseM, newModel);
-              }
-            }
+            rewriteLayerModel(l, newModel);
             focusedModelLayers.push(l);
           }
         }
@@ -2710,40 +2662,8 @@
       } else {
         if (Array.isArray(win.layers)) {
           for (const l of win.layers) {
-            const isObs = Boolean(
-              l?.isObservation ||
-              l?.model === "SURFACE" ||
-              l?.model === "UPPER_AIR" ||
-              l?.path?.includes("/api/derived/SURFACE") ||
-              l?.path?.includes("/api/derived/UPPER_AIR")
-            );
-            if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-              const prevM = l.model;
-              l.model = newModel;
-              if (typeof l.path === "string" && l.path.includes("/")) {
-                l.path = replaceModelInPath(l.path, newModel);
-              }
-              if (typeof l.id === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.id = l.id.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-                if (baseM && baseM !== prevM) {
-                  l.id = l.id.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-                }
-              }
-              if (typeof l.derivedFrom === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.derivedFrom = l.derivedFrom.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-                if (baseM && baseM !== prevM) {
-                  l.derivedFrom = l.derivedFrom.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-                }
-              }
-              if (typeof l.name === "string" && prevM) {
-                const baseM = prevM.replace(/_.*$/, "");
-                l.name = l.name.replaceAll(prevM, newModel);
-                if (baseM && baseM !== prevM) {
-                  l.name = l.name.replaceAll(baseM, newModel);
-                }
-              }
+            if (l && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
+              rewriteLayerModel(l, newModel);
             }
           }
         }
@@ -2760,32 +2680,7 @@
           l?.path?.includes("/api/derived/UPPER_AIR")
         );
         if (!isObs && (l.type === "contour" || l.type === "wind" || l.type === "raster")) {
-          const prevM = l.model;
-          l.model = newModel;
-          if (typeof l.path === "string" && l.path.includes("/")) {
-            l.path = replaceModelInPath(l.path, newModel);
-          }
-          if (typeof l.id === "string" && prevM) {
-            const baseM = prevM.replace(/_.*$/, "");
-            l.id = l.id.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-            if (baseM && baseM !== prevM) {
-              l.id = l.id.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-            }
-          }
-          if (typeof l.derivedFrom === "string" && prevM) {
-            const baseM = prevM.replace(/_.*$/, "");
-            l.derivedFrom = l.derivedFrom.replaceAll(prevM, newModel).replaceAll(prevM.toLowerCase(), newModel.toLowerCase());
-            if (baseM && baseM !== prevM) {
-              l.derivedFrom = l.derivedFrom.replaceAll(baseM, newModel).replaceAll(baseM.toLowerCase(), newModel.toLowerCase());
-            }
-          }
-          if (typeof l.name === "string" && prevM) {
-            const baseM = prevM.replace(/_.*$/, "");
-            l.name = l.name.replaceAll(prevM, newModel);
-            if (baseM && baseM !== prevM) {
-              l.name = l.name.replaceAll(baseM, newModel);
-            }
-          }
+          rewriteLayerModel(l, newModel);
           const render = l.render || l.config || {};
           await loadWeatherField(map, newModel, l.element, l.level, l.period ?? win.period, {
             ...render,

@@ -171,10 +171,12 @@ describe("Derived Layers in Menu/Submenu and Single Layer Row Cleanup", () => {
 
   test("App.svelte and visibilityActions preserve virtual /api/derived/ paths during model changes and visibility toggle", () => {
     const appSrc = readSrcText("App.svelte");
+    const tabsCoreSrc = readSrcText("lib/stores/tabsCore.js");
     const visSrc = readSrcText("ui/layers/visibilityActions.js");
 
-    expect(appSrc).toContain("replaceModelInPath(l.path, newModel)");
-    expect(appSrc).toContain("replaceModelInPath(l.path, w.model)");
+    expect(appSrc).toContain("rewriteLayerModel(l, newModel)");
+    expect(appSrc).toContain("rewriteLayerModel(l, w.model)");
+    expect(tabsCoreSrc).toContain("replaceModelInPath(layer.path, newModel)");
     expect(visSrc).toContain(".includes(\"/api/derived/\")");
   });
 });

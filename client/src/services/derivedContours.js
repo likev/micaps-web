@@ -161,7 +161,7 @@ export async function renderSoundingDerivedContoursForStation(map, stations, cur
       for (const cLayer of activeUpperContours) {
         try {
           const elem = (cLayer.element || "HGT").toUpperCase();
-          const targetId = cLayer.id || `contour-sounding-${elem.toLowerCase()}-${curLevel}`;
+          const targetId = `contour-sounding-${elem.toLowerCase()}-${curLevel}`;
           const existingDerived = getLayerById(targetId, win);
           // Same exact-id visibility rule as above; fallback only for config.
           const snapExact = win?.derivedContourSnapshots?.find((s) => s.id === targetId);

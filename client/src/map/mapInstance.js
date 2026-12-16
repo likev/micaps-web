@@ -84,11 +84,11 @@ export function cleanScheme(raw) {
 
 export function resolveInitialBasemapScheme() {
   try {
-    const s = cleanScheme(typeof localStorage !== "undefined" ? localStorage.getItem("micaps-basemap-scheme") : null);
+    const s = cleanScheme(typeof localStorage !== "undefined" ? localStorage.getItem("micaps-ui-theme") : null);
     if (s) return s;
   } catch {}
   try {
-    const s = cleanScheme(typeof localStorage !== "undefined" ? localStorage.getItem("micaps-ui-theme") : null);
+    const s = cleanScheme(typeof localStorage !== "undefined" ? localStorage.getItem("micaps-basemap-scheme") : null);
     if (s) return s;
   } catch {}
   try {
@@ -152,8 +152,14 @@ export function createMapInstance(containerIdOrEl, options = {}) {
     "top-right"
   );
 
+  mapInstance.__styleBootLoaded = false;
   mapInstance.on("load", () => {
-    addGraticuleLayers(mapInstance, schemeName);
+    mapInstance.__styleBootLoaded = true;
+    const liveScheme = cleanScheme(mapInstance.__basemapScheme) || schemeName;
+    addGraticuleLayers(mapInstance, liveScheme);
+    if (liveScheme !== schemeName) {
+      try { applyBasemapScheme(mapInstance, liveScheme); } catch {}
+    }
   });
 
   mapInstance.on("styledata", () => {
@@ -181,20 +187,33 @@ export function setBasemapScheme(map, schemeName) {
   if (!m) return;
   const targetName = cleanScheme(schemeName) || "dark";
   const scheme = getBasemapScheme(targetName);
+  // Record desired scheme immediately so concurrent boot callbacks or renders
+  // always observe the latest UI theme.
+  m.__basemapScheme = scheme.id;
   const apply = () => {
-    applyBasemapScheme(m, scheme.id);
-    updateGraticuleScheme(m, scheme.id);
-    m.__basemapScheme = scheme.id;
+    const activeId = cleanScheme(m.__basemapScheme) || scheme.id;
+    applyBasemapScheme(m, activeId);
+    updateGraticuleScheme(m, activeId);
+    m.__basemapScheme = activeId;
     try {
       const state = getState(m);
       if (state && state.config) {
-        state.config.__themeId = scheme.id;
+        state.config.__themeId = activeId;
         drawStationCanvas(m);
       }
     } catch {}
   };
 
-  if (m.isStyleLoaded && m.isStyleLoaded()) {
+  // NOTE: MapLibre's isStyleLoaded() returns false whenever ANY tile/GeoJSON
+  // source is mid-load even long after the initial "load" event fired. Calling
+  // m.once("load", apply) in that state drops the theme update forever. Apply
+  // immediately whenever style layers are already mounted or boot has finished.
+  const styleReady = Boolean(
+    (typeof m.isStyleLoaded === "function" && m.isStyleLoaded()) ||
+    m.__styleBootLoaded ||
+    (typeof m.getStyle === "function" && Array.isArray(m.getStyle()?.layers) && m.getStyle().layers.length > 0)
+  );
+  if (styleReady) {
     apply();
   } else if (typeof m.once === "function") {
     m.once("load", apply);

@@ -235,11 +235,19 @@ export async function loadPresetGroups() {
     }
   }
 
-  // persist basemap scheme and projection for next map creation (maptile only, no UI chrome change)
+  // Seed basemap scheme from config only when the user has not chosen a UI/map theme yet.
   try {
     const scheme = config?.basemap?.scheme;
     if (scheme === "light" || scheme === "dark" || scheme === "brutalism") {
-      try { if (typeof localStorage !== "undefined") localStorage.setItem("micaps-basemap-scheme", scheme); } catch {}
+      try {
+        if (
+          typeof localStorage !== "undefined" &&
+          !localStorage.getItem("micaps-ui-theme") &&
+          !localStorage.getItem("micaps-basemap-scheme")
+        ) {
+          localStorage.setItem("micaps-basemap-scheme", scheme);
+        }
+      } catch {}
     }
     const proj = config?.basemap?.projection;
     if (proj === "mercator" || proj === "globe" || proj === "vertical-perspective") {

@@ -75,18 +75,22 @@ export function isMatchingStationLayer(a, b) {
 
 export function resolveDefaultScheme() {
   try {
+    const uiTheme = localStorage.getItem("micaps-ui-theme");
+    if (uiTheme === "light" || uiTheme === "dark" || uiTheme === "brutalism") return uiTheme;
+  } catch {}
+  try {
     const s = localStorage.getItem("micaps-basemap-scheme");
     if (s === "light" || s === "dark" || s === "brutalism") return s;
   } catch {}
   try {
-    const cfg = typeof window !== "undefined" ? window.__MICAPS_CONFIG__ : null;
-    if (cfg?.basemap?.scheme) return cfg.basemap.scheme;
-  } catch {}
-  try {
     if (typeof document !== "undefined") {
       const attr = document.documentElement.getAttribute("data-theme");
-      if (attr === "light" || attr === "dark") return attr;
+      if (attr === "light" || attr === "dark" || attr === "brutalism") return attr;
     }
+  } catch {}
+  try {
+    const cfg = typeof window !== "undefined" ? window.__MICAPS_CONFIG__ : null;
+    if (cfg?.basemap?.scheme) return cfg.basemap.scheme;
   } catch {}
   return "dark";
 }

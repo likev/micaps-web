@@ -186,7 +186,13 @@ export function getPMTilesStyle(pmtilesUrl, schemeName = "dark", projectionType 
 }
 
 export function applyBasemapScheme(map, schemeName) {
-  if (!map || !map.isStyleLoaded()) return;
+  if (!map) return;
+  const styleReady = Boolean(
+    (typeof map.isStyleLoaded === "function" && map.isStyleLoaded()) ||
+    map.__styleBootLoaded ||
+    (typeof map.getStyle === "function" && Array.isArray(map.getStyle()?.layers) && map.getStyle().layers.length > 0)
+  );
+  if (!styleReady) return;
   const scheme = getBasemapScheme(schemeName);
 
   if (map.getLayer("background")) {
