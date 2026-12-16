@@ -27,6 +27,8 @@ export function extractPointsAndValues(features, extractFn, level = null) {
   return { points, values };
 }
 
+const MAX_ANALYSIS_CELLS = 70000;
+
 export function computeDomain(points, padding = 2.5, dDeg = 0.5, regionBounds = null) {
   let stnMinLon = Infinity, stnMaxLon = -Infinity;
   let stnMinLat = Infinity, stnMaxLat = -Infinity;
@@ -49,30 +51,30 @@ export function computeDomain(points, padding = 2.5, dDeg = 0.5, regionBounds = 
     maxLon = Math.min(regionBounds[2], maxLon);
     maxLat = Math.min(regionBounds[3], maxLat);
   } else {
-    if (minLon < 145 && maxLon > 60) {
-      minLon = Math.max(60, minLon);
-      maxLon = Math.min(145, maxLon);
-    } else {
-      minLon = Math.max(-180, minLon);
-      maxLon = Math.min(180, maxLon);
-    }
-
-    if (minLat < 60 && maxLat > 10) {
-      minLat = Math.max(10, minLat);
-      maxLat = Math.min(60, maxLat);
-    } else {
-      minLat = Math.max(-85, minLat);
-      maxLat = Math.min(85, maxLat);
-    }
+    minLon = Math.max(-180, minLon);
+    maxLon = Math.min(180, maxLon);
+    minLat = Math.max(-85, minLat);
+    maxLat = Math.min(85, maxLat);
   }
 
   if (maxLon - minLon < 1.0) maxLon = minLon + 1.0;
   if (maxLat - minLat < 1.0) maxLat = minLat + 1.0;
 
+  // Keep requested fine spacing (0.25/0.5 deg) for regional datasets, and
+  // adaptively coarsen for continental/global spans so cell count stays fast.
+  let effectiveDDeg = dDeg;
+  const spanLon = maxLon - minLon;
+  const spanLat = maxLat - minLat;
+  const estCells = (spanLon / effectiveDDeg + 1) * (spanLat / effectiveDDeg + 1);
+  if (estCells > MAX_ANALYSIS_CELLS) {
+    const rawStep = Math.sqrt((spanLon * spanLat) / MAX_ANALYSIS_CELLS);
+    effectiveDDeg = Math.max(effectiveDDeg, Math.ceil(rawStep * 4) / 4);
+  }
+
   const x = [];
-  for (let lon = minLon; lon <= maxLon + 1e-6; lon += dDeg) x.push(Math.round(lon * 100) / 100);
+  for (let lon = minLon; lon <= maxLon + 1e-6; lon += effectiveDDeg) x.push(Math.round(lon * 100) / 100);
   const y = [];
-  for (let lat = minLat; lat <= maxLat + 1e-6; lat += dDeg) y.push(Math.round(lat * 100) / 100);
+  for (let lat = minLat; lat <= maxLat + 1e-6; lat += effectiveDDeg) y.push(Math.round(lat * 100) / 100);
 
   return {
     x,
@@ -81,7 +83,7 @@ export function computeDomain(points, padding = 2.5, dDeg = 0.5, regionBounds = 
     maxLon,
     minLat,
     maxLat,
-    dDeg,
+    dDeg: effectiveDDeg,
     bounds: [minLon, minLat, maxLon, maxLat],
     rawBounds: [stnMinLon, stnMinLat, stnMaxLon, stnMaxLat],
   };
