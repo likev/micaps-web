@@ -1394,7 +1394,31 @@ export function prepareSplitWindows(
     }
   }
 
-  if (wasTab) {
+  // Protect existing independent user tabs even when already in split mode:
+  // if we are entering/running an auto-allocation mode and either `targetBase`
+  // is not the current split anchor (e.g. user switched tabs in maximized preview)
+  // or the current split slots contain independent busy user tabs (e.g. transitioning
+  // from independent `none` split into `split-model`), run the fresh-split separation
+  // so busy user tabs are preserved in `busyWins` instead of being clobbered.
+  const prevCountCheck = prevNumVisible != null ? prevNumVisible : Math.min(tab.windows.length, numNeeded);
+  const currentHead = tab.windows.slice(0, Math.min(prevCountCheck, numNeeded));
+  const targetIsHeadAnchor = Boolean(
+    targetBase && currentHead[0] && (currentHead[0] === targetBase || (targetBase.id && currentHead[0].id === targetBase.id))
+  );
+  const headHasIndependentBusyTabs = Boolean(
+    tab.autoAllocation && tab.autoAllocation !== "none" &&
+    currentHead.some((w) => {
+      if (!w || w === targetBase || (targetBase && w.id && w.id === targetBase.id)) return false;
+      const isEphemeral = Boolean(w.isAutoAllocated && !w.isPinned);
+      return !isEphemeral && !isWindowEmptyFn(w);
+    })
+  );
+  const useFreshSplit = Boolean(
+    wasTab ||
+    (tab.autoAllocation && tab.autoAllocation !== "none" && (!targetIsHeadAnchor || headHasIndependentBusyTabs))
+  );
+
+  if (useFreshSplit) {
     const allocForBaseWins = [];
     const otherEphemeralAllocWins = [];
     const trulyEmptyWins = [];

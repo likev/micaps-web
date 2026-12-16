@@ -18,17 +18,27 @@ export function setDefaultWinResolver(resolver) {
   defaultWinResolver = resolver;
 }
 
-// True while the Svelte Legend component is mounted and owns #legend-panel.
-// Legacy direct-DOM writes must stand down then, or Svelte reconciliation
-// fights them (stale wipes / partial renders ~0.1s after load).
-let svelteOwner = false;
+// Reference count of mounted Svelte Legend components owning #legend-panel.
+// Using a ref-count (instead of a single boolean) ensures that unmounting
+// per-window <Legend perWindow={true} /> instances when switching into
+// split-model / 1x1 / maximized preview never clears ownership while the
+// global <Legend /> in App.svelte is still mounted.
+let svelteOwnerCount = 0;
+
+export function acquireSvelteLegendOwner() {
+  svelteOwnerCount += 1;
+}
+
+export function releaseSvelteLegendOwner() {
+  svelteOwnerCount = Math.max(0, svelteOwnerCount - 1);
+}
 
 export function setSvelteLegendOwner(v) {
-  svelteOwner = Boolean(v);
+  svelteOwnerCount = v ? Math.max(1, svelteOwnerCount) : 0;
 }
 
 export function hasSvelteLegendOwner() {
-  return svelteOwner;
+  return svelteOwnerCount > 0;
 }
 
 // Change listeners for cross-module reactivity bridging (plain JS so both

@@ -1,27 +1,44 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import { ui } from "../lib/stores/ui.svelte.js";
-  import { buildLegendItems, setSvelteLegendOwner } from "../lib/stores/legendCore.js";
+  import {
+    buildLegendItems,
+    acquireSvelteLegendOwner,
+    releaseSvelteLegendOwner,
+  } from "../lib/stores/legendCore.js";
   import { legends, syncLegendState } from "../lib/stores/legend.svelte.js";
   import { t, getGlobalLocale } from "../lib/stores/i18n.svelte.js";
 
-  let { winId = "default", perWindow = false, disabled = false } = $props();
+  let { winId = "default", perWindow = false, disabled = false, fallbackWinIds = [] } = $props();
 
   onMount(() => {
-    // Claim #legend-panel ownership so legacy direct-DOM writes stand down
-    // (single renderer: this component, fed by the store bridge).
-    setSvelteLegendOwner(true);
+    // Claim #legend-panel ownership (ref-counted across global + per-window instances)
+    // so legacy direct-DOM writes stand down while any Svelte Legend is mounted.
+    acquireSvelteLegendOwner();
     try { syncLegendState(winId); } catch {}
   });
   onDestroy(() => {
-    setSvelteLegendOwner(false);
+    releaseSvelteLegendOwner();
   });
 
-  // Reactive trigger on legends store mutations and locale
+  // Reactive trigger on legends store mutations and locale.
+  // In shared auto-alloc split modes (e.g. split-model), if the focused pane
+  // currently has no data (empty legend), fall back to the contrast initiator
+  // or first sibling pane with a valid legend so the legend bar does not vanish.
   let items = $derived.by(() => {
     const _ = legends[winId];
     const _loc = getGlobalLocale();
-    return buildLegendItems(winId);
+    const primary = buildLegendItems(winId);
+    if (primary && primary.length > 0) return primary;
+    if (Array.isArray(fallbackWinIds) && fallbackWinIds.length > 0) {
+      for (const fid of fallbackWinIds) {
+        if (!fid || fid === winId) continue;
+        const _f = legends[fid];
+        const fb = buildLegendItems(fid);
+        if (fb && fb.length > 0) return fb;
+      }
+    }
+    return primary;
   });
 </script>
 

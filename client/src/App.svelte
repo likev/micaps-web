@@ -113,13 +113,34 @@
   import { initGlobalTheme, getGlobalTheme, normalizeTheme } from "./lib/stores/theme.svelte.js";
 
   let activeTab = $derived(tabsState.tabs.find((t) => t.id === tabsState.activeTabId) || tabsState.tabs[0] || null);
-  // Legend is shared across split windows only under auto-allocation
-  // (step/level/model/time: same content). Independent windows keep their own.
+  // Legend is shared across split windows under auto-allocation (same content)
+  // and during temporary single-window maximized preview (win-btn-max).
   let perWindowLegend = $derived(
-    Boolean(activeTab && activeTab.layout !== "1x1" && (!activeTab.autoAllocation || activeTab.autoAllocation === "none"))
+    Boolean(
+      activeTab &&
+      activeTab.layout !== "1x1" &&
+      !activeTab.isMaximizedPreview &&
+      (!activeTab.autoAllocation || activeTab.autoAllocation === "none")
+    )
   );
   let activeWin = $derived(activeTab && activeTab.windows ? (activeTab.windows[activeTab.activeWinIdx] || activeTab.windows[0]) : null);
   let visibleWindows = $derived(getVisibleWindows(activeTab));
+  let sharedLegendFallbackWinIds = $derived.by(() => {
+    if (perWindowLegend || !activeTab || activeTab.layout === "1x1" || !activeTab.autoAllocation || activeTab.autoAllocation === "none") {
+      return [];
+    }
+    const ids = [];
+    const initiator = resolveContrastInitiator(activeTab, activeWin);
+    if (initiator?.id && initiator.id !== activeWin?.id) {
+      ids.push(initiator.id);
+    }
+    for (const w of visibleWindows || []) {
+      if (w?.id && w.id !== activeWin?.id && !ids.includes(w.id)) {
+        ids.push(w.id);
+      }
+    }
+    return ids;
+  });
 
   let presetGroups = $state(PRESET_GROUPS);
   let showPluginsModal = $state(false);
@@ -774,6 +795,10 @@
         if (!activeTab.isMaximizedPreview && activeTab.syncMap !== false) {
           syncTabCameras(activeTab, { getMap: (id) => getMapInstance(id) });
         }
+        const curActive = activeTab.windows?.[activeTab.activeWinIdx] || activeTab.windows?.[0];
+        if (curActive?.id) {
+          syncLegendState(curActive.id);
+        }
       }, 40);
       return;
     }
@@ -783,6 +808,8 @@
 
   async function handleChangeLayout(layout, explicitAllocMode = null) {
     if (!activeTab) return;
+    const prevMaximizedPreview = Boolean(activeTab.isMaximizedPreview);
+    const prevAlloc = activeTab.autoAllocation || "none";
     activeTab.isMaximizedPreview = false;
     if (explicitAllocMode !== null) {
       activeTab.autoAllocation = explicitAllocMode;
@@ -796,6 +823,11 @@
     const prevNumNeeded = getNumVisible(prevLayout);
     const isSplit = layout !== "1x1";
     const wasTab = prevLayout === "1x1";
+    const treatAsFreshSplit = Boolean(
+      wasTab ||
+      prevMaximizedPreview ||
+      (prevAlloc === "none" && activeTab.autoAllocation && activeTab.autoAllocation !== "none")
+    );
 
     if (!isSplit) {
       pruneAutoAllocatedWindows(activeTab, {
@@ -880,7 +912,7 @@
         numNeeded,
         baseWin,
         (w) => isWindowEmpty(w, getLayersForWindow),
-        wasTab,
+        treatAsFreshSplit,
         prevNumNeeded,
         cleanupWindowResources
       );
@@ -1272,8 +1304,30 @@
       activeTab.autoAllocation = "none";
       return;
     }
+    const prevAlloc = activeTab.autoAllocation || "none";
+    const prevMaximizedPreview = Boolean(activeTab.isMaximizedPreview);
     activeTab.autoAllocation = mode;
     if (activeTab.layout !== "1x1") {
+      if (mode !== "none") {
+        activeTab.isMaximizedPreview = false;
+        const numNeeded = getNumVisible(activeTab.layout);
+        const baseWin = (focusedWin && focusedWin.isAutoAllocated && !focusedWin.isPinned)
+          ? resolveContrastInitiator(activeTab, focusedWin)
+          : focusedWin;
+        const treatAsFreshSplit = Boolean(prevMaximizedPreview || prevAlloc === "none");
+        prepareSplitWindows(
+          activeTab,
+          numNeeded,
+          baseWin,
+          (w) => isWindowEmpty(w, getLayersForWindow),
+          treatAsFreshSplit,
+          numNeeded,
+          cleanupWindowResources
+        );
+        for (const w of activeTab.windows) {
+          syncLayersState(w.id);
+        }
+      }
       await applyAutoAllocationModeToTab(activeTab, mode);
     }
   }
@@ -3061,7 +3115,7 @@
       onToggleGroupVisible={handleToggleDatasetGroupVisibility}
       onRemoveGroup={handleRemoveDatasetGroup}
     />
-    <Legend winId={activeWin?.id} disabled={perWindowLegend} />
+    <Legend winId={activeWin?.id} disabled={perWindowLegend} fallbackWinIds={sharedLegendFallbackWinIds} />
     <Tooltip />
     <Toast />
     <ConfigEditor onConfigSaved={handleConfigSaved} />
